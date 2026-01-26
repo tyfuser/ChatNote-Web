@@ -147,9 +147,11 @@ async function callOpenAICompatible(
 ): Promise<string> {
   const baseUrl = options.baseUrl || PROVIDER_BASE_URLS[options.provider] || PROVIDER_BASE_URLS.openai;
   
-  // Use conservative default if requested tokens is very high
-  const defaultLimit = DEFAULT_MAX_TOKENS[options.provider] || 4096;
-  const effectiveMaxTokens = retryCount === 0 ? Math.min(maxTokens, defaultLimit * 2) : Math.min(maxTokens, defaultLimit);
+  // Get actual model limit and apply it immediately (not just on retry)
+  const modelLimit = getModelMaxOutputTokens(options.provider, options.model);
+  const effectiveMaxTokens = Math.min(maxTokens, modelLimit);
+  
+  console.log(`[AI] Calling ${options.provider}/${options.model}, requested: ${maxTokens}, limit: ${modelLimit}, effective: ${effectiveMaxTokens}`);
 
   const response = await fetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
@@ -175,8 +177,8 @@ async function callOpenAICompatible(
     // Check if it's a max_tokens error and we haven't retried yet
     if (retryCount < 1 && errorMessage.toLowerCase().includes('max_tokens')) {
       const validMax = parseMaxTokensError(errorMessage);
-      const retryTokens = validMax ? Math.min(maxTokens, validMax) : defaultLimit;
-      console.log(`[AI] max_tokens error, retrying with ${retryTokens} tokens`);
+      const retryTokens = validMax ? Math.min(maxTokens, validMax) : Math.floor(modelLimit * 0.8);
+      console.log(`[AI] max_tokens error, retrying with ${retryTokens} tokens (parsed limit: ${validMax})`);
       return callOpenAICompatible(options, systemPrompt, userPrompt, retryTokens, retryCount + 1);
     }
     
@@ -200,8 +202,9 @@ async function callOpenAICompatibleWithHistory(
 ): Promise<string> {
   const baseUrl = options.baseUrl || PROVIDER_BASE_URLS[options.provider] || PROVIDER_BASE_URLS.openai;
   
-  const defaultLimit = DEFAULT_MAX_TOKENS[options.provider] || 4096;
-  const effectiveMaxTokens = retryCount === 0 ? Math.min(maxTokens, defaultLimit * 2) : Math.min(maxTokens, defaultLimit);
+  // Get actual model limit and apply it immediately
+  const modelLimit = getModelMaxOutputTokens(options.provider, options.model);
+  const effectiveMaxTokens = Math.min(maxTokens, modelLimit);
 
   const messages = [
     { role: 'system', content: systemPrompt },
@@ -229,8 +232,8 @@ async function callOpenAICompatibleWithHistory(
     
     if (retryCount < 1 && errorMessage.toLowerCase().includes('max_tokens')) {
       const validMax = parseMaxTokensError(errorMessage);
-      const retryTokens = validMax ? Math.min(maxTokens, validMax) : defaultLimit;
-      console.log(`[AI] max_tokens error in chat, retrying with ${retryTokens} tokens`);
+      const retryTokens = validMax ? Math.min(maxTokens, validMax) : Math.floor(modelLimit * 0.8);
+      console.log(`[AI] max_tokens error in chat, retrying with ${retryTokens} tokens (parsed limit: ${validMax})`);
       return callOpenAICompatibleWithHistory(options, systemPrompt, history, userMessage, retryTokens, retryCount + 1);
     }
     
