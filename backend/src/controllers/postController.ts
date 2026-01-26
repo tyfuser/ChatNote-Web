@@ -16,7 +16,8 @@ export const updatePostValidation = [
 ];
 
 export const suggestTitleValidation = [
-  body('content').trim().notEmpty().withMessage('请输入内容'),
+  // content is optional - can derive from noteIds/cardIds
+  body('content').optional().trim(),
 ];
 
 /**
