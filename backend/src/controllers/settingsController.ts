@@ -57,7 +57,7 @@ export const updateAISettings = asyncHandler(async (req: Request, res: Response)
     select: { aiSettings: true },
   });
 
-  const currentSettings = (user?.aiSettings as AISettings) || {};
+  const currentSettings = (user?.aiSettings as unknown as AISettings) || {} as AISettings;
 
   // Only update provided fields
   // If apiKey is masked (contains ***), keep the original
@@ -70,7 +70,7 @@ export const updateAISettings = asyncHandler(async (req: Request, res: Response)
 
   await prisma.user.update({
     where: { id: userId },
-    data: { aiSettings: newSettings },
+    data: { aiSettings: newSettings as unknown as Record<string, unknown> },
   });
 
   // Return masked settings
@@ -104,9 +104,10 @@ export const getFullAISettings = asyncHandler(async (req: Request, res: Response
  * DELETE /api/settings/ai
  */
 export const deleteAISettings = asyncHandler(async (req: Request, res: Response) => {
+  const { Prisma } = await import('@prisma/client');
   await prisma.user.update({
     where: { id: req.user!.id },
-    data: { aiSettings: null },
+    data: { aiSettings: Prisma.JsonNull },
   });
 
   sendSuccess(res, { message: 'AI 设置已清除' });
@@ -138,11 +139,11 @@ export const fetchModels = asyncHandler(async (req: Request, res: Response) => {
       });
 
       if (!response.ok) {
-        const error = await response.json().catch(() => ({}));
+        const error = await response.json().catch(() => ({})) as { error?: { message?: string } };
         throw new Error(error.error?.message || `HTTP ${response.status}`);
       }
 
-      const data = await response.json();
+      const data = await response.json() as { data?: Array<{ id: string }> };
       
       // Filter and sort models
       models = (data.data || [])
@@ -203,7 +204,7 @@ export const fetchModels = asyncHandler(async (req: Request, res: Response) => {
         );
 
         if (!response.ok) {
-          const error = await response.json().catch(() => ({}));
+          const error = await response.json().catch(() => ({})) as { error?: { message?: string; status?: string } };
           // If it's a location error, use default models
           if (error.error?.message?.includes('location') || error.error?.status === 'PERMISSION_DENIED') {
             console.log('Gemini API not available in this region, using default models');
@@ -212,7 +213,7 @@ export const fetchModels = asyncHandler(async (req: Request, res: Response) => {
             throw new Error(error.error?.message || `HTTP ${response.status}`);
           }
         } else {
-          const data = await response.json();
+          const data = await response.json() as { models?: Array<{ name: string; displayName?: string; supportedGenerationMethods?: string[] }> };
           
           models = (data.models || [])
             .filter((model: any) => {

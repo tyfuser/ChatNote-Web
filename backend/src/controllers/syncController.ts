@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../config/database.js';
 import { sendSuccess, sendError } from '../utils/response.js';
 
-interface AuthRequest extends Request {
+interface AuthRequest extends Omit<Request, 'user'> {
   user?: {
     id: string;
     email: string;
@@ -150,7 +150,7 @@ export const syncConversation = async (req: AuthRequest, res: Response, next: Ne
 
         // 创建新消息
         await prisma.message.createMany({
-          data: messages.map((m: any, index: number) => ({
+          data: messages.map((m: any) => ({
             conversationId: id,
             role: m.role,
             content: m.content || '',

@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { body, param, query } from 'express-validator';
+import { body, query } from 'express-validator';
 import { prisma } from '../config/database.js';
 import { sendSuccess, sendError, sendPaginated } from '../utils/response.js';
 import { asyncHandler } from '../middlewares/errorHandler.js';

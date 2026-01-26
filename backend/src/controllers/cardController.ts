@@ -170,12 +170,12 @@ export const createCard = asyncHandler(async (req: Request, res: Response) => {
   if (tags && Array.isArray(tags)) {
     for (const tagName of tags) {
       let tag = await prisma.tag.findFirst({
-        where: { name: tagName, userId },
+        where: { name: tagName },
       });
 
       if (!tag) {
         tag = await prisma.tag.create({
-          data: { name: tagName, userId },
+          data: { name: tagName },
         });
       }
 
@@ -222,12 +222,12 @@ export const updateCard = asyncHandler(async (req: Request, res: Response) => {
 
     for (const tagName of tags) {
       let tag = await prisma.tag.findFirst({
-        where: { name: tagName, userId },
+        where: { name: tagName },
       });
 
       if (!tag) {
         tag = await prisma.tag.create({
-          data: { name: tagName, userId },
+          data: { name: tagName },
         });
       }
 
@@ -414,7 +414,7 @@ export const reviewCard = asyncHandler(async (req: Request, res: Response) => {
  * Generate cards from conversation (AI)
  * POST /api/cards/generate
  */
-export const generateCards = asyncHandler(async (req: Request, res: Response) => {
+export const generateCards = asyncHandler(async (_req: Request, res: Response) => {
   // This is a placeholder - actual implementation would use AI
   sendError(res, '请使用笔记生成功能来生成卡片', 400);
 });

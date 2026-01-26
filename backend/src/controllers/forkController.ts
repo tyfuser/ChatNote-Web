@@ -363,7 +363,7 @@ export const forkCategory = asyncHandler(async (req: Request, res: Response) => 
   // Copy conversations
   let copiedCount = 0;
   for (const conv of conversations) {
-    const newConv = await prisma.conversation.create({
+    await prisma.conversation.create({
       data: {
         platform: conv.platform,
         title: conv.title,

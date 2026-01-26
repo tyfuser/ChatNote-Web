@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import { query } from 'express-validator';
 import { search, getSearchSuggestions } from '../services/searchService.js';
 import { exportAsJSON, exportAsMarkdown, getExportStats } from '../services/exportService.js';
-import { sendSuccess, sendError } from '../utils/response.js';
+import { sendSuccess } from '../utils/response.js';
 import { asyncHandler } from '../middlewares/errorHandler.js';
 
 // Validation rules

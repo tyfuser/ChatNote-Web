@@ -60,12 +60,12 @@ async function callOpenAICompatible(
   });
 
   if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
+    const error = await response.json().catch(() => ({})) as { error?: { message?: string } };
     throw new Error(error.error?.message || `API error: ${response.status}`);
   }
 
-  const data = await response.json();
-  return data.choices[0]?.message?.content || '';
+  const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
+  return data.choices?.[0]?.message?.content || '';
 }
 
 /**
@@ -95,11 +95,11 @@ async function callAnthropic(
   });
 
   if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
+    const error = await response.json().catch(() => ({})) as { error?: { message?: string } };
     throw new Error(error.error?.message || `Anthropic API error: ${response.status}`);
   }
 
-  const data = await response.json();
+  const data = await response.json() as { content?: Array<{ text?: string }> };
   return data.content?.[0]?.text || '';
 }
 
@@ -136,11 +136,11 @@ async function callGemini(
   );
 
   if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
+    const error = await response.json().catch(() => ({})) as { error?: { message?: string } };
     throw new Error(error.error?.message || `Gemini API error: ${response.status}`);
   }
 
-  const data = await response.json();
+  const data = await response.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
   return data.candidates?.[0]?.content?.parts?.[0]?.text || '';
 }
 
@@ -231,12 +231,12 @@ export async function callAIWithHistory(
     });
 
     if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
+      const error = await response.json().catch(() => ({})) as { error?: { message?: string } };
       throw new Error(error.error?.message || `API error: ${response.status}`);
     }
 
-    const data = await response.json();
-    return data.choices[0]?.message?.content || '';
+    const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
+    return data.choices?.[0]?.message?.content || '';
   }
 
   // For Anthropic
@@ -262,11 +262,11 @@ export async function callAIWithHistory(
     });
 
     if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
+      const error = await response.json().catch(() => ({})) as { error?: { message?: string } };
       throw new Error(error.error?.message || `Anthropic API error: ${response.status}`);
     }
 
-    const data = await response.json();
+    const data = await response.json() as { content?: Array<{ text?: string }> };
     return data.content?.[0]?.text || '';
   }
 
@@ -306,7 +306,7 @@ export async function getUserAISettings(userId: string): Promise<AISettings | nu
     return null;
   }
 
-  return user.aiSettings as AISettings;
+  return user.aiSettings as unknown as AISettings;
 }
 
 /**
