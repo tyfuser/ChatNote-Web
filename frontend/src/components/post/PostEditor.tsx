@@ -141,12 +141,10 @@ export default function PostEditor({ initialData, onSuccess, onCancel }: PostEdi
     
     setIsSuggestingTitle(true);
     try {
-      const categoryIds = selectedCategories.map(c => c.isUncategorized ? null : c.id);
       const res = await postApi.suggestTitle({
         content,
         noteIds: selectedNotes.map(n => n.id),
         cardIds: selectedCards.map(c => c.id),
-        categoryIds,
       });
       
       const { titles } = res.data.data;

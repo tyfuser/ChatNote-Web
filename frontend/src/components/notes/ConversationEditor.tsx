@@ -3,17 +3,16 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   ChevronDownIcon,
   ChevronRightIcon,
-  CheckCircleIcon,
   XCircleIcon,
   ChatBubbleLeftRightIcon,
   PencilIcon,
   TrashIcon,
-  AnnotationIcon,
+  ChatBubbleBottomCenterTextIcon,
 } from '@heroicons/react/24/outline';
 import { CheckCircleIcon as CheckCircleSolidIcon } from '@heroicons/react/24/solid';
 import toast from 'react-hot-toast';
 import { conversationApi } from '../../services/api';
-import type { Conversation, Message } from '../../types';
+import type { Conversation } from '../../types';
 import MessageEditor from './MessageEditor';
 
 interface ConversationEditorProps {

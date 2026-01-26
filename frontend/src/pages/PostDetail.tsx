@@ -109,7 +109,11 @@ export default function PostDetail() {
       setPost(prev => prev ? {
         ...prev,
         comments: [res.data.data, ...(prev.comments || [])],
-        _count: { ...prev._count, comments: (prev._count?.comments || 0) + 1 },
+        _count: { 
+          likes: prev._count?.likes || 0,
+          favorites: prev._count?.favorites || 0,
+          comments: (prev._count?.comments || 0) + 1 
+        },
       } : null);
       setCommentText('');
       toast.success('评论成功');

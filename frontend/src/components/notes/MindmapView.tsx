@@ -111,7 +111,7 @@ export const MindmapView: React.FC<Props> = ({ markdown, title, editable = false
   }, [currentMarkdown]);
 
   // Add a new node after a specific line
-  const addNodeAfter = useCallback((lineIndex: number, level: number, isChild: boolean) => {
+  const addNodeAfter = useCallback((lineIndex: number, _level: number, isChild: boolean) => {
     const lines = currentMarkdown.split('\n');
     const currentLine = lines[lineIndex];
     

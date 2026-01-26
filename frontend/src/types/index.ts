@@ -119,6 +119,7 @@ export interface Share {
   likeCount: number;
   createdAt: string;
   updatedAt: string;
+  comments?: Comment[];
   _count?: {
     comments: number;
     likes: number;

@@ -7,8 +7,6 @@ import {
   ArrowDownTrayIcon,
   SparklesIcon,
   FolderIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
   XMarkIcon,
 } from '@heroicons/react/24/outline';
 import toast from 'react-hot-toast';
@@ -24,7 +22,6 @@ export default function GeneratedNotes() {
   const [isLoading, setIsLoading] = useState(true);
   const [selectedCategory, setSelectedCategory] = useState(searchParams.get('categoryId') || '');
   const [showGenerateModal, setShowGenerateModal] = useState(false);
-  const [expandedNotes, setExpandedNotes] = useState<Set<string>>(new Set());
   const [viewingNote, setViewingNote] = useState<GeneratedNote | null>(null);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -62,18 +59,6 @@ export default function GeneratedNotes() {
     } else {
       setSearchParams({});
     }
-  };
-
-  const toggleNote = (id: string) => {
-    setExpandedNotes((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
   };
 
   const handleSaveNote = async (note: GeneratedNote, newMarkdown: string) => {
