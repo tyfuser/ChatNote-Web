@@ -7,7 +7,6 @@ import {
   ChatBubbleLeftRightIcon,
   PencilIcon,
   TrashIcon,
-  ChatBubbleBottomCenterTextIcon,
 } from '@heroicons/react/24/outline';
 import { CheckCircleIcon as CheckCircleSolidIcon } from '@heroicons/react/24/solid';
 import toast from 'react-hot-toast';

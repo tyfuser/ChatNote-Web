@@ -68,7 +68,7 @@ export default function GenerateNoteModal({
   const [state, setState] = useState<GenerationState>('idle');
   const [generatedNote, setGeneratedNote] = useState<GeneratedNote | null>(null);
   const [error, setError] = useState('');
-  const [_isLoading, _setIsLoading] = useState(false); // Reserved for future use
+  const [isLoading] = useState(false);
   
   // Generated cards and conversations for review
   const [generatedCards, setGeneratedCards] = useState<KnowledgeCard[]>([]);

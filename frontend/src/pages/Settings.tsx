@@ -41,7 +41,7 @@ export default function Settings() {
   const [name, setName] = useState(user?.name || '');
   const [bio, setBio] = useState(user?.bio || '');
   const [isSaving, setIsSaving] = useState(false);
-  const [_isSyncing, _setIsSyncing] = useState(false); // Reserved for sync feature
+  const [isSyncing] = useState(false);
   
   // AI Settings state
   const [aiSettings, setAiSettings] = useState<AISettings>({
