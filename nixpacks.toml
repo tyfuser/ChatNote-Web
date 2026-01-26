@@ -1,0 +1,16 @@
+# This is a monorepo - deploy backend and frontend as separate services
+# Set the root directory in Railway dashboard for each service:
+# - Backend service: Root Directory = "backend"
+# - Frontend service: Root Directory = "frontend"
+
+[phases.setup]
+nixPkgs = ["nodejs_20"]
+
+[phases.install]
+cmds = ["cd backend && npm install"]
+
+[phases.build]
+cmds = ["cd backend && npm run db:generate && npm run build"]
+
+[start]
+cmd = "cd backend && npm run db:push && npm start"

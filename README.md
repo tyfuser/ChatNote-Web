@@ -200,3 +200,7 @@ npm run dev
 前端
 cd /Users/tang/GitProj/Chat/ChatNote-Web/frontend
 npm run dev
+
+cd /Users/tang/GitProj/Chat/ChatNote-Web
+git remote add origin https://github.com/tyfuser/ChatNote-Web.git
+git push -u origin main

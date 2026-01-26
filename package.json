@@ -1,0 +1,17 @@
+{
+  "name": "chatnote-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ChatNote Web Platform - Monorepo",
+  "scripts": {
+    "dev:backend": "cd backend && npm run dev",
+    "dev:frontend": "cd frontend && npm run dev",
+    "build:backend": "cd backend && npm install && npm run db:generate && npm run build",
+    "build:frontend": "cd frontend && npm install && npm run build",
+    "start:backend": "cd backend && npm run db:push && npm start",
+    "start:frontend": "cd frontend && npx serve dist -s -l ${PORT:-3000}"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
