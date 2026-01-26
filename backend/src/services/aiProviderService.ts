@@ -27,6 +27,27 @@ const PROVIDER_BASE_URLS: Record<string, string> = {
   zhipu: 'https://open.bigmodel.cn/api/paas/v4',
 };
 
+// Default max tokens limits (conservative, used as fallback)
+const DEFAULT_MAX_TOKENS: Record<string, number> = {
+  openai: 4096,
+  deepseek: 4096,
+  qwen: 4096,
+  zhipu: 4096,
+  anthropic: 4096,
+  google: 4096,
+  custom: 4096,
+};
+
+// Parse max_tokens error message to extract the valid range
+function parseMaxTokensError(errorMessage: string): number | null {
+  // Match patterns like "valid range of max_tokens is [1, 8192]"
+  const match = errorMessage.match(/max_tokens.*?\[[\d,\s]*(\d+)\]/i);
+  if (match) {
+    return parseInt(match[1], 10);
+  }
+  return null;
+}
+
 export interface AISettings {
   provider: string;
   apiKey: string;
@@ -40,14 +61,20 @@ export interface AISettings {
 
 /**
  * Call OpenAI-compatible API (OpenAI, DeepSeek, Qwen, Zhipu, custom)
+ * Automatically handles max_tokens limits by catching errors and retrying
  */
 async function callOpenAICompatible(
   options: AICallOptions,
   systemPrompt: string,
   userPrompt: string,
-  maxTokens: number = 4000
+  maxTokens: number = 4000,
+  retryCount: number = 0
 ): Promise<string> {
   const baseUrl = options.baseUrl || PROVIDER_BASE_URLS[options.provider] || PROVIDER_BASE_URLS.openai;
+  
+  // Use conservative default if requested tokens is very high
+  const defaultLimit = DEFAULT_MAX_TOKENS[options.provider] || 4096;
+  const effectiveMaxTokens = retryCount === 0 ? Math.min(maxTokens, defaultLimit * 2) : Math.min(maxTokens, defaultLimit);
 
   const response = await fetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
@@ -61,14 +88,78 @@ async function callOpenAICompatible(
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
-      max_tokens: maxTokens,
+      max_tokens: effectiveMaxTokens,
       temperature: 0.7,
     }),
   });
 
   if (!response.ok) {
     const error = await response.json().catch(() => ({})) as { error?: { message?: string } };
-    throw new Error(error.error?.message || `API error: ${response.status}`);
+    const errorMessage = error.error?.message || `API error: ${response.status}`;
+    
+    // Check if it's a max_tokens error and we haven't retried yet
+    if (retryCount < 1 && errorMessage.toLowerCase().includes('max_tokens')) {
+      const validMax = parseMaxTokensError(errorMessage);
+      const retryTokens = validMax ? Math.min(maxTokens, validMax) : defaultLimit;
+      console.log(`[AI] max_tokens error, retrying with ${retryTokens} tokens`);
+      return callOpenAICompatible(options, systemPrompt, userPrompt, retryTokens, retryCount + 1);
+    }
+    
+    throw new Error(errorMessage);
+  }
+
+  const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
+  return data.choices?.[0]?.message?.content || '';
+}
+
+/**
+ * Call OpenAI-compatible API with conversation history
+ */
+async function callOpenAICompatibleWithHistory(
+  options: AICallOptions,
+  systemPrompt: string,
+  history: Array<{ role: 'user' | 'assistant'; content: string }>,
+  userMessage: string,
+  maxTokens: number = 1000,
+  retryCount: number = 0
+): Promise<string> {
+  const baseUrl = options.baseUrl || PROVIDER_BASE_URLS[options.provider] || PROVIDER_BASE_URLS.openai;
+  
+  const defaultLimit = DEFAULT_MAX_TOKENS[options.provider] || 4096;
+  const effectiveMaxTokens = retryCount === 0 ? Math.min(maxTokens, defaultLimit * 2) : Math.min(maxTokens, defaultLimit);
+
+  const messages = [
+    { role: 'system', content: systemPrompt },
+    ...history,
+    { role: 'user', content: userMessage },
+  ];
+
+  const response = await fetch(`${baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${options.apiKey}`,
+    },
+    body: JSON.stringify({
+      model: options.model,
+      messages,
+      max_tokens: effectiveMaxTokens,
+      temperature: 0.7,
+    }),
+  });
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({})) as { error?: { message?: string } };
+    const errorMessage = error.error?.message || `API error: ${response.status}`;
+    
+    if (retryCount < 1 && errorMessage.toLowerCase().includes('max_tokens')) {
+      const validMax = parseMaxTokensError(errorMessage);
+      const retryTokens = validMax ? Math.min(maxTokens, validMax) : defaultLimit;
+      console.log(`[AI] max_tokens error in chat, retrying with ${retryTokens} tokens`);
+      return callOpenAICompatibleWithHistory(options, systemPrompt, history, userMessage, retryTokens, retryCount + 1);
+    }
+    
+    throw new Error(errorMessage);
   }
 
   const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
@@ -216,35 +307,7 @@ export async function callAIWithHistory(
 
   // For OpenAI-compatible APIs (including Qwen and Zhipu)
   if (provider === 'openai' || provider === 'deepseek' || provider === 'qwen' || provider === 'zhipu' || provider === 'custom') {
-    const baseUrl = options.baseUrl || PROVIDER_BASE_URLS[provider] || PROVIDER_BASE_URLS.openai;
-
-    const messages = [
-      { role: 'system', content: systemPrompt },
-      ...history,
-      { role: 'user', content: userMessage },
-    ];
-
-    const response = await fetch(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${options.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: options.model,
-        messages,
-        max_tokens: maxTokens,
-        temperature: 0.7,
-      }),
-    });
-
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({})) as { error?: { message?: string } };
-      throw new Error(error.error?.message || `API error: ${response.status}`);
-    }
-
-    const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
-    return data.choices?.[0]?.message?.content || '';
+    return callOpenAICompatibleWithHistory(options, systemPrompt, history, userMessage, maxTokens);
   }
 
   // For Anthropic

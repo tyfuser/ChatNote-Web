@@ -125,7 +125,7 @@ export const fetchModels = asyncHandler(async (req: Request, res: Response) => {
   }
 
   try {
-    let models: { id: string; name: string }[] = [];
+    let models: { id: string; name: string; maxOutputTokens?: number }[] = [];
 
     if (provider === 'openai' || provider === 'deepseek' || provider === 'custom') {
       // OpenAI-compatible API
@@ -180,24 +180,26 @@ export const fetchModels = asyncHandler(async (req: Request, res: Response) => {
         });
     } else if (provider === 'qwen') {
       // 通义千问 (Qwen) - 阿里云 DashScope
+      // 文档: https://help.aliyun.com/zh/model-studio/developer-reference/use-qwen-by-calling-api
       models = [
-        { id: 'qwen-turbo', name: 'Qwen Turbo (快速)' },
-        { id: 'qwen-plus', name: 'Qwen Plus (均衡)' },
-        { id: 'qwen-max', name: 'Qwen Max (最强)' },
-        { id: 'qwen-max-longcontext', name: 'Qwen Max 长文本' },
-        { id: 'qwen-turbo-latest', name: 'Qwen Turbo 最新' },
-        { id: 'qwen-plus-latest', name: 'Qwen Plus 最新' },
-        { id: 'qwen-max-latest', name: 'Qwen Max 最新' },
+        { id: 'qwen-turbo', name: 'Qwen Turbo (快速)', maxOutputTokens: 8192 },
+        { id: 'qwen-plus', name: 'Qwen Plus (均衡)', maxOutputTokens: 8192 },
+        { id: 'qwen-max', name: 'Qwen Max (最强)', maxOutputTokens: 8192 },
+        { id: 'qwen-max-longcontext', name: 'Qwen Max 长文本', maxOutputTokens: 16384 },
+        { id: 'qwen-turbo-latest', name: 'Qwen Turbo 最新', maxOutputTokens: 8192 },
+        { id: 'qwen-plus-latest', name: 'Qwen Plus 最新', maxOutputTokens: 8192 },
+        { id: 'qwen-max-latest', name: 'Qwen Max 最新', maxOutputTokens: 8192 },
       ];
     } else if (provider === 'zhipu') {
       // 智谱 AI (GLM)
+      // 文档: https://open.bigmodel.cn/dev/api
       models = [
-        { id: 'glm-4-flash', name: 'GLM-4 Flash (快速免费)' },
-        { id: 'glm-4-air', name: 'GLM-4 Air (高性价比)' },
-        { id: 'glm-4', name: 'GLM-4 (标准)' },
-        { id: 'glm-4-plus', name: 'GLM-4 Plus (增强)' },
-        { id: 'glm-4-long', name: 'GLM-4 Long (长文本)' },
-        { id: 'glm-3-turbo', name: 'GLM-3 Turbo' },
+        { id: 'glm-4-flash', name: 'GLM-4 Flash (快速免费)', maxOutputTokens: 4096 },
+        { id: 'glm-4-air', name: 'GLM-4 Air (高性价比)', maxOutputTokens: 4096 },
+        { id: 'glm-4', name: 'GLM-4 (标准)', maxOutputTokens: 4096 },
+        { id: 'glm-4-plus', name: 'GLM-4 Plus (增强)', maxOutputTokens: 4096 },
+        { id: 'glm-4-long', name: 'GLM-4 Long (长文本)', maxOutputTokens: 4096 },
+        { id: 'glm-3-turbo', name: 'GLM-3 Turbo', maxOutputTokens: 4096 },
       ];
     } else if (provider === 'anthropic') {
       // Anthropic doesn't have a models list API, return known models
