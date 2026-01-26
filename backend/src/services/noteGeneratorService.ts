@@ -8,9 +8,71 @@ import { prisma } from '../config/database.js';
 import { callAI, getAIOptions } from './aiProviderService.js';
 
 // ============================================================
-// Prompt Template
+// Prompt Templates (Split generation for better truncation handling)
 // ============================================================
 
+// Step 1: Generate mindmap only
+const MINDMAP_PROMPT = `你是一个专业的知识整理助手。请分析用户提供的所有 AI 对话内容，生成结构化的思维导图笔记（Markdown格式）。
+
+## 思维导图格式要求
+
+使用 Markdown 标题层级来组织知识结构：
+
+- 使用 # 表示主题（分区名称）
+- 使用 ## 表示一级分类（按知识领域划分）
+- 使用 ### 表示二级分类（具体主题）
+- 使用 #### 表示知识点标题
+- 使用 - 表示详细解释内容
+
+格式规范：
+1. 标题节点（#、##、###）文字要简洁，控制在 15 字以内
+2. 每个知识点必须有两层结构：先用 #### 写总结性标题，再用 - 写详细解释
+3. 不使用代码块、不使用引号
+4. 确保覆盖所有对话中的核心知识点，不遗漏任何重要信息
+
+**直接输出 Markdown 内容，不要添加任何标记或说明。**`;
+
+// Step 2: Generate cards based on mindmap and conversations
+const CARDS_PROMPT = `你是一个专业的知识整理助手。请根据提供的思维导图内容和对话信息，生成知识卡片。
+
+## 知识卡片格式
+
+每张卡片包含：
+- title: 卡片标题（简短，10字以内）
+- content: 详细内容（50-150字的解释）
+- tags: 标签数组（2-4个关键词）
+- conversationIds: 关联的对话ID数组（必须使用真实对话ID）
+
+## 输出要求
+
+**直接输出 JSON 数组，不要添加任何标记、说明或代码块包裹。**
+
+示例格式：
+[
+  {
+    "title": "概念名称",
+    "content": "这是对概念的详细解释，包含核心要点和应用场景。",
+    "tags": ["标签1", "标签2"],
+    "conversationIds": ["conv_id_1"]
+  }
+]
+
+**要求：**
+1. 每个重要知识点生成一张卡片（至少生成 3 张卡片）
+2. conversationIds 必须使用输入中提供的真实对话ID
+3. JSON 必须是有效格式，确保完整输出`;
+
+// Continuation prompt when output is truncated
+const CONTINUE_PROMPT = `你之前的回答被截断了。请从截断处继续输出。
+
+上一次输出的最后部分：
+"""
+{LAST_CONTENT}
+"""
+
+请直接继续输出剩余内容，不要重复已有内容。如果是 JSON 数组，请确保正确闭合。`;
+
+// Legacy combined prompt (kept for fallback)
 const STRUCTURED_NOTE_PROMPT = `你是一个专业的知识整理助手。你的任务是分析用户提供的所有 AI 对话内容，生成两部分内容：
 1. 结构化的思维导图笔记（Markdown格式）
 2. 知识卡片列表（JSON格式）
@@ -153,6 +215,100 @@ function estimateTokenCount(conversations: any[]): number {
 }
 
 /**
+ * Check if a response appears to be truncated
+ */
+function isResponseTruncated(response: string, expectedType: 'mindmap' | 'cards' | 'combined'): boolean {
+  const trimmed = response.trim();
+  
+  if (expectedType === 'cards') {
+    // For cards, check if JSON array is complete
+    if (!trimmed.startsWith('[')) return true;
+    if (!trimmed.endsWith(']')) return true;
+    
+    // Try to parse - if it fails, it's likely truncated
+    try {
+      JSON.parse(trimmed);
+      return false;
+    } catch {
+      return true;
+    }
+  }
+  
+  if (expectedType === 'mindmap') {
+    // For mindmap, check if it ends mid-sentence or mid-word
+    // If it ends with an incomplete bullet point or heading
+    if (trimmed.endsWith('-') || trimmed.endsWith('#')) return true;
+    if (/[a-zA-Z\u4e00-\u9fa5]$/.test(trimmed) && !trimmed.endsWith('\n')) {
+      // Ends with a character but no newline - might be truncated
+      // Check if the last line is very short (incomplete)
+      const lastLine = trimmed.split('\n').pop() || '';
+      if (lastLine.length < 10 && !lastLine.startsWith('#') && !lastLine.startsWith('-')) {
+        return true;
+      }
+    }
+    return false;
+  }
+  
+  // For combined response
+  if (!response.includes('===CARDS===')) return true;
+  
+  // Check if JSON array is complete
+  const cardsMatch = response.match(/===CARDS===\s*([\s\S]*)/);
+  if (cardsMatch) {
+    const jsonPart = cardsMatch[1].trim();
+    if (jsonPart.startsWith('[') && !jsonPart.endsWith(']')) return true;
+    try {
+      const jsonMatch = jsonPart.match(/\[[\s\S]*\]/);
+      if (jsonMatch) {
+        JSON.parse(jsonMatch[0]);
+      }
+    } catch {
+      return true;
+    }
+  }
+  
+  return false;
+}
+
+/**
+ * Continue generating if response was truncated
+ */
+async function continueGeneration(
+  options: import('./aiProviderService.js').AICallOptions,
+  partialResponse: string,
+  maxTokens: number = 4000
+): Promise<string> {
+  const lastContent = partialResponse.slice(-500);
+  const continuePrompt = CONTINUE_PROMPT.replace('{LAST_CONTENT}', lastContent);
+  
+  console.log('[NoteGenerator] Response truncated, continuing generation...');
+  const continuation = await callAI(options, '继续输出', continuePrompt, maxTokens);
+  
+  // Find overlap and merge
+  let mergedResponse = partialResponse;
+  
+  // Try to find where the continuation should start
+  // Look for common substring at the boundary
+  for (let i = Math.min(100, continuation.length); i >= 10; i--) {
+    const startOfContinuation = continuation.substring(0, i);
+    const overlapIndex = partialResponse.lastIndexOf(startOfContinuation);
+    if (overlapIndex > partialResponse.length - 200) {
+      // Found overlap, merge from there
+      mergedResponse = partialResponse.substring(0, overlapIndex) + continuation;
+      console.log('[NoteGenerator] Found overlap at position', overlapIndex);
+      break;
+    }
+  }
+  
+  // If no overlap found, just append
+  if (mergedResponse === partialResponse) {
+    mergedResponse = partialResponse + continuation;
+  }
+  
+  return mergedResponse;
+}
+
+/**
  * Parse cards JSON with fallback for truncated responses
  */
 function parseCardsJSON(jsonStr: string): KnowledgeCardData[] {
@@ -275,6 +431,7 @@ function parseAIResponse(response: string): { markdown: string; cards: Knowledge
 
 /**
  * Generate structured note and knowledge cards for a category
+ * Uses split generation (mindmap first, then cards) to avoid truncation
  */
 export async function generateNote(
   userId: string,
@@ -337,33 +494,114 @@ export async function generateNote(
     const conversationText = formatConversationsToText(conversations);
     const conversationIdList = conversations.map(c => `- ${c.id}: ${c.title || '未命名'}`).join('\n');
     
-    const fullPrompt = `## 分区名称
-${category.name}
+    console.log('[NoteGenerator] Using split generation (mindmap + cards separately)');
+    console.log('[NoteGenerator] Provider:', aiOptions.provider, 'Model:', aiOptions.model);
 
-## 对话ID列表（共 ${conversations.length} 个对话，必须全部覆盖）
-${conversationIdList}
+    // ============================================================
+    // Step 1: Generate mindmap
+    // ============================================================
+    const mindmapPrompt = `## 分区名称
+${category.name}
 
 ## 对话内容（共 ${conversations.length} 个对话）
 ${conversationText}
 
 ---
-**重要要求（必须遵守）：**
-1. 请根据以上【所有 ${conversations.length} 个对话】的内容，生成结构化笔记和知识卡片
+**要求：**
+1. 请根据以上【所有 ${conversations.length} 个对话】的内容，生成结构化思维导图
 2. 主题使用「${category.name}」
-3. 思维导图必须覆盖每个对话中的核心知识点
-4. **必须输出 ===CARDS=== 标记和知识卡片 JSON 数组，这是强制要求**
-5. 知识卡片的 conversationIds 必须使用上面提供的真实对话ID
-6. 确保不遗漏任何对话的内容
-7. **至少生成 3 张知识卡片**`;
+3. 必须覆盖每个对话中的核心知识点
+4. 确保不遗漏任何对话的内容`;
 
-    // Call AI with larger token limit for comprehensive output (increased to prevent truncation)
-    console.log('[NoteGenerator] Calling AI with provider:', aiOptions.provider, 'model:', aiOptions.model);
-    const response = await callAI(aiOptions, STRUCTURED_NOTE_PROMPT, fullPrompt, 12000);
-    console.log('[NoteGenerator] AI response received, length:', response.length);
+    console.log('[NoteGenerator] Step 1: Generating mindmap...');
+    let mindmapResponse = await callAI(aiOptions, MINDMAP_PROMPT, mindmapPrompt, 6000);
+    console.log('[NoteGenerator] Mindmap response length:', mindmapResponse.length);
     
-    // Parse response
-    const { markdown, cards } = parseAIResponse(response);
+    // Check for truncation and continue if needed
+    if (isResponseTruncated(mindmapResponse, 'mindmap')) {
+      console.log('[NoteGenerator] Mindmap appears truncated, continuing...');
+      mindmapResponse = await continueGeneration(aiOptions, mindmapResponse, 4000);
+      console.log('[NoteGenerator] Continued mindmap length:', mindmapResponse.length);
+    }
+
+    // ============================================================
+    // Step 2: Generate cards based on mindmap
+    // ============================================================
+    const cardsPrompt = `## 对话ID列表（必须使用这些真实ID）
+${conversationIdList}
+
+## 思维导图内容
+${mindmapResponse}
+
+---
+**要求：**
+1. 根据思维导图中的知识点，生成知识卡片
+2. 每个重要知识点生成一张卡片（至少 3 张卡片）
+3. conversationIds 必须使用上面提供的真实对话ID
+4. 直接输出 JSON 数组，不要添加任何包裹`;
+
+    console.log('[NoteGenerator] Step 2: Generating cards...');
+    let cardsResponse = await callAI(aiOptions, CARDS_PROMPT, cardsPrompt, 4000);
+    console.log('[NoteGenerator] Cards response length:', cardsResponse.length);
+    
+    // Check for truncation and continue if needed
+    if (isResponseTruncated(cardsResponse, 'cards')) {
+      console.log('[NoteGenerator] Cards JSON appears truncated, continuing...');
+      cardsResponse = await continueGeneration(aiOptions, cardsResponse, 2000);
+      console.log('[NoteGenerator] Continued cards length:', cardsResponse.length);
+    }
+
+    // ============================================================
+    // Parse results
+    // ============================================================
+    const markdown = mindmapResponse.trim();
+    let cards: KnowledgeCardData[] = [];
+    
+    // Parse cards JSON
+    try {
+      // Clean up response - remove markdown code blocks if present
+      let cleanedCards = cardsResponse.trim();
+      if (cleanedCards.startsWith('```json')) {
+        cleanedCards = cleanedCards.replace(/^```json\s*/, '').replace(/\s*```$/, '');
+      } else if (cleanedCards.startsWith('```')) {
+        cleanedCards = cleanedCards.replace(/^```\s*/, '').replace(/\s*```$/, '');
+      }
+      
+      // Extract JSON array
+      const jsonMatch = cleanedCards.match(/\[[\s\S]*\]/);
+      if (jsonMatch) {
+        cards = parseCardsJSON(jsonMatch[0]);
+      }
+    } catch (e) {
+      console.error('[NoteGenerator] Failed to parse cards:', e);
+    }
+    
     console.log('[NoteGenerator] Parsed result - markdown length:', markdown.length, ', cards count:', cards.length);
+
+    // If no cards were generated, try once more with a simpler prompt
+    if (cards.length === 0) {
+      console.log('[NoteGenerator] No cards generated, retrying with fallback...');
+      const fallbackCardsPrompt = `根据以下对话ID和思维导图，生成3-5张知识卡片。
+
+对话ID: ${conversations.map(c => c.id).join(', ')}
+
+思维导图摘要:
+${mindmapResponse.substring(0, 2000)}
+
+直接输出JSON数组格式:
+[{"title":"标题","content":"内容","tags":["标签"],"conversationIds":["id"]}]`;
+      
+      const fallbackResponse = await callAI(aiOptions, '生成知识卡片', fallbackCardsPrompt, 2000);
+      try {
+        const jsonMatch = fallbackResponse.match(/\[[\s\S]*\]/);
+        if (jsonMatch) {
+          cards = parseCardsJSON(jsonMatch[0]);
+          console.log('[NoteGenerator] Fallback generated', cards.length, 'cards');
+        }
+      } catch (e) {
+        console.error('[NoteGenerator] Fallback card generation failed:', e);
+      }
+    }
 
     // Format conversations for frontend
     const formattedConversations = conversations.map(conv => ({

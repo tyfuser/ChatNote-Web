@@ -38,6 +38,81 @@ const DEFAULT_MAX_TOKENS: Record<string, number> = {
   custom: 4096,
 };
 
+// Model-specific max output tokens (based on official documentation)
+const MODEL_MAX_OUTPUT_TOKENS: Record<string, Record<string, number>> = {
+  openai: {
+    'gpt-4o': 16384,
+    'gpt-4o-mini': 16384,
+    'gpt-4-turbo': 4096,
+    'gpt-4': 8192,
+    'gpt-3.5-turbo': 4096,
+    default: 4096,
+  },
+  deepseek: {
+    'deepseek-chat': 8192,
+    'deepseek-coder': 8192,
+    default: 8192,
+  },
+  qwen: {
+    'qwen-turbo': 8192,
+    'qwen-plus': 8192,
+    'qwen-max': 8192,
+    'qwen-max-longcontext': 16384,
+    'qwen-turbo-latest': 8192,
+    'qwen-plus-latest': 8192,
+    'qwen-max-latest': 8192,
+    default: 8192,
+  },
+  zhipu: {
+    'glm-4-flash': 4096,
+    'glm-4-air': 4096,
+    'glm-4': 4096,
+    'glm-4-plus': 4096,
+    'glm-4-long': 4096,
+    'glm-3-turbo': 4096,
+    default: 4096,
+  },
+  anthropic: {
+    'claude-3-opus': 4096,
+    'claude-3-sonnet': 4096,
+    'claude-3-haiku': 4096,
+    'claude-3-5-sonnet': 8192,
+    'claude-3-5-haiku': 8192,
+    default: 4096,
+  },
+  google: {
+    'gemini-2.0-flash': 8192,
+    'gemini-1.5-pro': 8192,
+    'gemini-1.5-flash': 8192,
+    'gemini-pro': 8192,
+    default: 8192,
+  },
+};
+
+/**
+ * Get the max output tokens for a specific provider/model combination
+ */
+export function getModelMaxOutputTokens(provider: string, model: string): number {
+  const providerLimits = MODEL_MAX_OUTPUT_TOKENS[provider];
+  if (!providerLimits) {
+    return DEFAULT_MAX_TOKENS[provider] || 4096;
+  }
+  
+  // Try exact match first
+  if (providerLimits[model]) {
+    return providerLimits[model];
+  }
+  
+  // Try partial match (for model variants)
+  for (const [modelPattern, limit] of Object.entries(providerLimits)) {
+    if (modelPattern !== 'default' && model.includes(modelPattern)) {
+      return limit;
+    }
+  }
+  
+  return providerLimits.default || DEFAULT_MAX_TOKENS[provider] || 4096;
+}
+
 // Parse max_tokens error message to extract the valid range
 function parseMaxTokensError(errorMessage: string): number | null {
   // Match patterns like "valid range of max_tokens is [1, 8192]"
