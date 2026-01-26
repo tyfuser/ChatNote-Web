@@ -29,11 +29,16 @@ interface AIModel {
 }
 
 const AI_PROVIDERS = [
-  { id: 'openai', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1' },
-  { id: 'anthropic', name: 'Anthropic (Claude)', baseUrl: 'https://api.anthropic.com' },
-  { id: 'google', name: 'Google (Gemini)', baseUrl: '' },
-  { id: 'deepseek', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com' },
-  { id: 'custom', name: '自定义', baseUrl: '' },
+  // 国内可用
+  { id: 'deepseek', name: 'DeepSeek (推荐)', baseUrl: 'https://api.deepseek.com', domestic: true },
+  { id: 'qwen', name: '通义千问 (阿里云)', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', domestic: true },
+  { id: 'zhipu', name: '智谱 AI (GLM)', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', domestic: true },
+  // 需要代理
+  { id: 'openai', name: 'OpenAI (需代理)', baseUrl: 'https://api.openai.com/v1', domestic: false },
+  { id: 'google', name: 'Google Gemini (需代理)', baseUrl: '', domestic: false },
+  { id: 'anthropic', name: 'Anthropic Claude (需代理)', baseUrl: 'https://api.anthropic.com', domestic: false },
+  // 自定义
+  { id: 'custom', name: '自定义 (OpenAI 兼容)', baseUrl: '', domestic: true },
 ];
 
 export default function Settings() {
@@ -287,6 +292,17 @@ export default function Settings() {
                   </option>
                 ))}
               </select>
+              {/* 代理提示 */}
+              {aiSettings.provider && AI_PROVIDERS.find(p => p.id === aiSettings.provider)?.domestic === false && (
+                <div className="mt-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
+                  <p className="text-sm text-amber-700 dark:text-amber-300">
+                    ⚠️ 国内服务器无法直接访问此服务，请使用 API 中转服务并在下方填写 Base URL。
+                  </p>
+                  <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
+                    推荐中转：api2d.com、openai-sb.com，或自建代理
+                  </p>
+                </div>
+              )}
             </div>
 
             <div>
@@ -314,16 +330,25 @@ export default function Settings() {
               </div>
             </div>
 
-            {(aiSettings.provider === 'custom' || aiSettings.provider === 'deepseek') && (
+            {/* 显示 Base URL 输入：自定义或需要代理的服务 */}
+            {(aiSettings.provider === 'custom' || 
+              (aiSettings.provider && AI_PROVIDERS.find(p => p.id === aiSettings.provider)?.domestic === false)) && (
               <div>
-                <label className="block text-sm font-medium mb-2">API 基础 URL</label>
+                <label className="block text-sm font-medium mb-2">
+                  API 基础 URL {aiSettings.provider !== 'custom' && <span className="text-amber-600">(使用代理时必填)</span>}
+                </label>
                 <input
                   type="text"
                   value={aiSettings.baseUrl || ''}
                   onChange={(e) => setAiSettings({ ...aiSettings, baseUrl: e.target.value })}
                   className="input"
-                  placeholder="https://api.example.com/v1"
+                  placeholder={aiSettings.provider === 'custom' ? 'https://api.example.com/v1' : '例如：https://api.api2d.com/v1'}
                 />
+                {aiSettings.provider !== 'custom' && (
+                  <p className="text-xs text-surface-500 mt-1">
+                    留空则使用官方 API 地址（需要服务器可访问）
+                  </p>
+                )}
               </div>
             )}
 

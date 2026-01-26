@@ -2,7 +2,7 @@
  * AI Provider Service
  * 
  * Unified service for calling various AI providers
- * Supports OpenAI, DeepSeek, Anthropic, and Google Gemini
+ * Supports: OpenAI, DeepSeek, Qwen (通义千问), Zhipu (智谱AI), Anthropic, Google Gemini
  */
 
 import { prisma } from '../config/database.js';
@@ -13,11 +13,19 @@ import { config } from '../config/env.js';
 // ============================================================
 
 export interface AICallOptions {
-  provider: string;      // openai, deepseek, anthropic, google, custom
+  provider: string;      // openai, deepseek, qwen, zhipu, anthropic, google, custom
   apiKey: string;
   model: string;
   baseUrl?: string;
 }
+
+// Provider base URLs
+const PROVIDER_BASE_URLS: Record<string, string> = {
+  openai: 'https://api.openai.com/v1',
+  deepseek: 'https://api.deepseek.com',
+  qwen: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+  zhipu: 'https://open.bigmodel.cn/api/paas/v4',
+};
 
 export interface AISettings {
   provider: string;
@@ -31,7 +39,7 @@ export interface AISettings {
 // ============================================================
 
 /**
- * Call OpenAI-compatible API (OpenAI, DeepSeek, custom)
+ * Call OpenAI-compatible API (OpenAI, DeepSeek, Qwen, Zhipu, custom)
  */
 async function callOpenAICompatible(
   options: AICallOptions,
@@ -39,8 +47,7 @@ async function callOpenAICompatible(
   userPrompt: string,
   maxTokens: number = 4000
 ): Promise<string> {
-  const baseUrl = options.baseUrl || 
-    (options.provider === 'deepseek' ? 'https://api.deepseek.com' : 'https://api.openai.com/v1');
+  const baseUrl = options.baseUrl || PROVIDER_BASE_URLS[options.provider] || PROVIDER_BASE_URLS.openai;
 
   const response = await fetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
@@ -170,6 +177,8 @@ export async function callAI(
   switch (provider) {
     case 'openai':
     case 'deepseek':
+    case 'qwen':      // 通义千问 (DashScope OpenAI-compatible)
+    case 'zhipu':     // 智谱 AI (GLM OpenAI-compatible)
     case 'custom':
       return callOpenAICompatible(options, systemPrompt, userPrompt, maxTokens);
     
@@ -205,10 +214,9 @@ export async function callAIWithHistory(
     throw new Error('模型未指定');
   }
 
-  // For OpenAI-compatible APIs
-  if (provider === 'openai' || provider === 'deepseek' || provider === 'custom') {
-    const baseUrl = options.baseUrl || 
-      (provider === 'deepseek' ? 'https://api.deepseek.com' : 'https://api.openai.com/v1');
+  // For OpenAI-compatible APIs (including Qwen and Zhipu)
+  if (provider === 'openai' || provider === 'deepseek' || provider === 'qwen' || provider === 'zhipu' || provider === 'custom') {
+    const baseUrl = options.baseUrl || PROVIDER_BASE_URLS[provider] || PROVIDER_BASE_URLS.openai;
 
     const messages = [
       { role: 'system', content: systemPrompt },

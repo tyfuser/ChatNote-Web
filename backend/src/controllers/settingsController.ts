@@ -178,6 +178,27 @@ export const fetchModels = asyncHandler(async (req: Request, res: Response) => {
           if (bIndex !== -1) return 1;
           return a.id.localeCompare(b.id);
         });
+    } else if (provider === 'qwen') {
+      // 通义千问 (Qwen) - 阿里云 DashScope
+      models = [
+        { id: 'qwen-turbo', name: 'Qwen Turbo (快速)' },
+        { id: 'qwen-plus', name: 'Qwen Plus (均衡)' },
+        { id: 'qwen-max', name: 'Qwen Max (最强)' },
+        { id: 'qwen-max-longcontext', name: 'Qwen Max 长文本' },
+        { id: 'qwen-turbo-latest', name: 'Qwen Turbo 最新' },
+        { id: 'qwen-plus-latest', name: 'Qwen Plus 最新' },
+        { id: 'qwen-max-latest', name: 'Qwen Max 最新' },
+      ];
+    } else if (provider === 'zhipu') {
+      // 智谱 AI (GLM)
+      models = [
+        { id: 'glm-4-flash', name: 'GLM-4 Flash (快速免费)' },
+        { id: 'glm-4-air', name: 'GLM-4 Air (高性价比)' },
+        { id: 'glm-4', name: 'GLM-4 (标准)' },
+        { id: 'glm-4-plus', name: 'GLM-4 Plus (增强)' },
+        { id: 'glm-4-long', name: 'GLM-4 Long (长文本)' },
+        { id: 'glm-3-turbo', name: 'GLM-3 Turbo' },
+      ];
     } else if (provider === 'anthropic') {
       // Anthropic doesn't have a models list API, return known models
       models = [
