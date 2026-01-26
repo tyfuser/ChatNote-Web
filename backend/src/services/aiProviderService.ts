@@ -1,0 +1,351 @@
+/**
+ * AI Provider Service
+ * 
+ * Unified service for calling various AI providers
+ * Supports OpenAI, DeepSeek, Anthropic, and Google Gemini
+ */
+
+import { prisma } from '../config/database.js';
+import { config } from '../config/env.js';
+
+// ============================================================
+// Types
+// ============================================================
+
+export interface AICallOptions {
+  provider: string;      // openai, deepseek, anthropic, google, custom
+  apiKey: string;
+  model: string;
+  baseUrl?: string;
+}
+
+export interface AISettings {
+  provider: string;
+  apiKey: string;
+  baseUrl?: string;
+  selectedModel?: string;
+}
+
+// ============================================================
+// Provider-specific implementations
+// ============================================================
+
+/**
+ * Call OpenAI-compatible API (OpenAI, DeepSeek, custom)
+ */
+async function callOpenAICompatible(
+  options: AICallOptions,
+  systemPrompt: string,
+  userPrompt: string,
+  maxTokens: number = 4000
+): Promise<string> {
+  const baseUrl = options.baseUrl || 
+    (options.provider === 'deepseek' ? 'https://api.deepseek.com' : 'https://api.openai.com/v1');
+
+  const response = await fetch(`${baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${options.apiKey}`,
+    },
+    body: JSON.stringify({
+      model: options.model,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      max_tokens: maxTokens,
+      temperature: 0.7,
+    }),
+  });
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.error?.message || `API error: ${response.status}`);
+  }
+
+  const data = await response.json();
+  return data.choices[0]?.message?.content || '';
+}
+
+/**
+ * Call Anthropic Claude API
+ */
+async function callAnthropic(
+  options: AICallOptions,
+  systemPrompt: string,
+  userPrompt: string,
+  maxTokens: number = 4000
+): Promise<string> {
+  const response = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': options.apiKey,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify({
+      model: options.model,
+      max_tokens: maxTokens,
+      system: systemPrompt,
+      messages: [
+        { role: 'user', content: userPrompt },
+      ],
+    }),
+  });
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.error?.message || `Anthropic API error: ${response.status}`);
+  }
+
+  const data = await response.json();
+  return data.content?.[0]?.text || '';
+}
+
+/**
+ * Call Google Gemini API
+ */
+async function callGemini(
+  options: AICallOptions,
+  systemPrompt: string,
+  userPrompt: string,
+  maxTokens: number = 4000
+): Promise<string> {
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${options.model}:generateContent?key=${options.apiKey}`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { text: `${systemPrompt}\n\n${userPrompt}` }
+            ]
+          }
+        ],
+        generationConfig: {
+          temperature: 0.7,
+          maxOutputTokens: maxTokens,
+        },
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.error?.message || `Gemini API error: ${response.status}`);
+  }
+
+  const data = await response.json();
+  return data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+}
+
+// ============================================================
+// Main API
+// ============================================================
+
+/**
+ * Call AI with the specified options
+ */
+export async function callAI(
+  options: AICallOptions,
+  systemPrompt: string,
+  userPrompt: string,
+  maxTokens: number = 4000
+): Promise<string> {
+  const { provider } = options;
+
+  if (!options.apiKey) {
+    throw new Error('API Key 未配置');
+  }
+
+  if (!options.model) {
+    throw new Error('模型未指定');
+  }
+
+  switch (provider) {
+    case 'openai':
+    case 'deepseek':
+    case 'custom':
+      return callOpenAICompatible(options, systemPrompt, userPrompt, maxTokens);
+    
+    case 'anthropic':
+      return callAnthropic(options, systemPrompt, userPrompt, maxTokens);
+    
+    case 'google':
+      return callGemini(options, systemPrompt, userPrompt, maxTokens);
+    
+    default:
+      // Try OpenAI-compatible as fallback
+      return callOpenAICompatible(options, systemPrompt, userPrompt, maxTokens);
+  }
+}
+
+/**
+ * Call AI with conversation history (for chat)
+ */
+export async function callAIWithHistory(
+  options: AICallOptions,
+  systemPrompt: string,
+  history: Array<{ role: 'user' | 'assistant'; content: string }>,
+  userMessage: string,
+  maxTokens: number = 1000
+): Promise<string> {
+  const { provider } = options;
+
+  if (!options.apiKey) {
+    throw new Error('API Key 未配置');
+  }
+
+  if (!options.model) {
+    throw new Error('模型未指定');
+  }
+
+  // For OpenAI-compatible APIs
+  if (provider === 'openai' || provider === 'deepseek' || provider === 'custom') {
+    const baseUrl = options.baseUrl || 
+      (provider === 'deepseek' ? 'https://api.deepseek.com' : 'https://api.openai.com/v1');
+
+    const messages = [
+      { role: 'system', content: systemPrompt },
+      ...history,
+      { role: 'user', content: userMessage },
+    ];
+
+    const response = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${options.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: options.model,
+        messages,
+        max_tokens: maxTokens,
+        temperature: 0.7,
+      }),
+    });
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.error?.message || `API error: ${response.status}`);
+    }
+
+    const data = await response.json();
+    return data.choices[0]?.message?.content || '';
+  }
+
+  // For Anthropic
+  if (provider === 'anthropic') {
+    const messages = [
+      ...history,
+      { role: 'user' as const, content: userMessage },
+    ];
+
+    const response = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': options.apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model: options.model,
+        max_tokens: maxTokens,
+        system: systemPrompt,
+        messages,
+      }),
+    });
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.error?.message || `Anthropic API error: ${response.status}`);
+    }
+
+    const data = await response.json();
+    return data.content?.[0]?.text || '';
+  }
+
+  // For Gemini (doesn't support chat history well, concatenate)
+  if (provider === 'google') {
+    const historyText = history.map(m => 
+      `${m.role === 'user' ? '用户' : 'AI'}: ${m.content}`
+    ).join('\n\n');
+    
+    const fullPrompt = historyText 
+      ? `${historyText}\n\n用户: ${userMessage}`
+      : userMessage;
+
+    return callGemini(options, systemPrompt, fullPrompt);
+  }
+
+  // Fallback to OpenAI-compatible
+  return callAIWithHistory(
+    { ...options, provider: 'openai' },
+    systemPrompt,
+    history,
+    userMessage,
+    maxTokens
+  );
+}
+
+/**
+ * Get user's AI settings from database
+ */
+export async function getUserAISettings(userId: string): Promise<AISettings | null> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { aiSettings: true },
+  });
+
+  if (!user?.aiSettings) {
+    return null;
+  }
+
+  return user.aiSettings as AISettings;
+}
+
+/**
+ * Get AI options - prioritize user settings, fall back to system config
+ */
+export async function getAIOptions(
+  userId: string,
+  overrides?: Partial<AICallOptions>
+): Promise<AICallOptions> {
+  // If all required fields are provided in overrides, use them
+  if (overrides?.provider && overrides?.apiKey && overrides?.model) {
+    return {
+      provider: overrides.provider,
+      apiKey: overrides.apiKey,
+      model: overrides.model,
+      baseUrl: overrides.baseUrl,
+    };
+  }
+
+  // Try to get user settings
+  const userSettings = await getUserAISettings(userId);
+
+  if (userSettings?.apiKey && userSettings?.selectedModel) {
+    return {
+      provider: overrides?.provider || userSettings.provider || 'openai',
+      apiKey: overrides?.apiKey || userSettings.apiKey,
+      model: overrides?.model || userSettings.selectedModel,
+      baseUrl: overrides?.baseUrl || userSettings.baseUrl,
+    };
+  }
+
+  // Fall back to system config
+  if (config.openai.apiKey) {
+    return {
+      provider: 'openai',
+      apiKey: config.openai.apiKey,
+      model: 'gpt-4o-mini',
+    };
+  }
+
+  throw new Error('AI 服务未配置。请在设置中配置 API Key，或联系管理员。');
+}

@@ -1,0 +1,584 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [vector]
+}
+
+// ============================================================
+// User & Authentication
+// ============================================================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  password      String?   // nullable for OAuth users
+  name          String
+  avatar        String?
+  bio           String?
+  
+  // OAuth providers
+  githubId      String?   @unique
+  googleId      String?   @unique
+  
+  // AI Settings (stored as JSON)
+  aiSettings    Json?     // {provider, apiKey, baseUrl, selectedModel}
+  
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  // Relations
+  categories    Category[]
+  conversations Conversation[]
+  cards         KnowledgeCard[]
+  shares        Share[]
+  comments      Comment[]
+  likes         Like[]
+  favorites     Favorite[]
+  
+  // Community posts
+  posts         Post[]
+  postComments  PostComment[]
+  postLikes     PostLike[]
+  postFavorites PostFavorite[]
+  forks         Fork[]
+  
+  // Sync tracking
+  lastSyncAt    DateTime?
+  
+  @@index([email])
+}
+
+// ============================================================
+// Categories (分区)
+// ============================================================
+
+model Category {
+  id          String    @id @default(cuid())
+  externalId  String?   // ID from browser extension for sync mapping
+  name        String
+  color       String
+  description String?
+  icon        String?
+  
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  
+  // Relations
+  conversations Conversation[]
+  cards         KnowledgeCard[]
+  generatedNotes GeneratedNote[]
+  
+  // Post embeds
+  postEmbeds    PostCategory[]
+  
+  @@unique([userId, externalId])
+  @@index([userId])
+}
+
+// ============================================================
+// Conversations (对话记录)
+// ============================================================
+
+model Conversation {
+  id          String    @id @default(cuid())
+  externalId  String?   // ID from browser extension
+  platform    String    // doubao, chatgpt, gemini, claude, other
+  title       String
+  note        String?   @db.Text
+  
+  // Conversation editing fields
+  isMeaningful Boolean  @default(true)  // Whether this conversation is meaningful for mindmap generation
+  annotation   String?  @db.Text        // User annotation/comment for this conversation
+  
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  categoryId  String?
+  category    Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  syncedAt    DateTime?
+  
+  // Relations
+  messages    Message[]
+  shares      Share[]
+  tags        TagOnConversation[]
+  embeddings  ConversationEmbedding[]
+  
+  @@unique([userId, externalId])
+  @@index([userId])
+  @@index([categoryId])
+  @@index([platform])
+}
+
+model Message {
+  id              String    @id @default(cuid())
+  role            String    // user, assistant
+  content         String    @db.Text
+  
+  conversationId  String
+  conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  
+  timestamp       DateTime  @default(now())
+  
+  // Store message parts as JSON for rich content
+  parts           Json?     // [{type: 'text', content: '...'}, {type: 'code', ...}]
+  
+  // Message editing fields
+  isExcluded      Boolean   @default(false)  // Whether to exclude this message from mindmap generation
+  
+  @@index([conversationId])
+}
+
+// ============================================================
+// Knowledge Cards (知识卡片)
+// ============================================================
+
+model KnowledgeCard {
+  id          String    @id @default(cuid())
+  front       String    @db.Text  // Question or term (title)
+  back        String    @db.Text  // Answer or definition (content)
+  
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  categoryId  String?
+  category    Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  
+  // Spaced repetition fields
+  reviewCount     Int       @default(0)
+  easeFactor      Float     @default(2.5)
+  interval        Int       @default(0)  // days
+  nextReviewAt    DateTime?
+  lastReviewedAt  DateTime?
+  
+  // Source tracking
+  sourceType      String?   // conversation, manual, generated
+  sourceId        String?   // conversationId if from conversation
+  conversationIds String[]  // Multiple conversation IDs for generated cards
+  
+  // Generated note relation
+  generatedNoteId String?
+  generatedNote   GeneratedNote? @relation(fields: [generatedNoteId], references: [id], onDelete: SetNull)
+  
+  // Card ordering and type
+  order       Int       @default(0)
+  isCustom    Boolean   @default(false)  // true if user-created during review
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  
+  // Relations
+  shares      Share[]
+  tags        TagOnCard[]
+  embeddings  CardEmbedding[]
+  
+  // Post embeds
+  postEmbeds  PostCard[]
+  
+  @@index([userId])
+  @@index([categoryId])
+  @@index([nextReviewAt])
+  @@index([generatedNoteId])
+}
+
+// ============================================================
+// Tags (标签系统)
+// ============================================================
+
+model Tag {
+  id          String    @id @default(cuid())
+  name        String
+  color       String?
+  
+  conversations TagOnConversation[]
+  cards         TagOnCard[]
+  
+  @@unique([name])
+}
+
+model TagOnConversation {
+  conversationId  String
+  conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  
+  tagId           String
+  tag             Tag @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  
+  @@id([conversationId, tagId])
+}
+
+model TagOnCard {
+  cardId  String
+  card    KnowledgeCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  
+  tagId   String
+  tag     Tag @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  
+  @@id([cardId, tagId])
+}
+
+// ============================================================
+// Community & Sharing
+// ============================================================
+
+model Share {
+  id          String    @id @default(cuid())
+  type        String    // conversation, card
+  title       String
+  description String?   @db.Text
+  isPublic    Boolean   @default(true)
+  
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Polymorphic relation
+  conversationId  String?
+  conversation    Conversation? @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  
+  cardId          String?
+  card            KnowledgeCard? @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  
+  // Stats
+  viewCount   Int       @default(0)
+  likeCount   Int       @default(0)
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  
+  // Relations
+  comments    Comment[]
+  likes       Like[]
+  favorites   Favorite[]
+  
+  @@index([userId])
+  @@index([type])
+  @@index([isPublic])
+  @@index([createdAt])
+}
+
+model Comment {
+  id        String    @id @default(cuid())
+  content   String    @db.Text
+  
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  shareId   String
+  share     Share     @relation(fields: [shareId], references: [id], onDelete: Cascade)
+  
+  // Nested comments
+  parentId  String?
+  parent    Comment?  @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies   Comment[] @relation("CommentReplies")
+  
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  
+  @@index([shareId])
+  @@index([userId])
+}
+
+model Like {
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  shareId   String
+  share     Share     @relation(fields: [shareId], references: [id], onDelete: Cascade)
+  
+  createdAt DateTime  @default(now())
+  
+  @@id([userId, shareId])
+}
+
+model Favorite {
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  shareId   String
+  share     Share     @relation(fields: [shareId], references: [id], onDelete: Cascade)
+  
+  createdAt DateTime  @default(now())
+  
+  @@id([userId, shareId])
+}
+
+// ============================================================
+// Vector Embeddings for RAG
+// ============================================================
+
+model ConversationEmbedding {
+  id              String    @id @default(cuid())
+  
+  conversationId  String
+  conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  
+  chunkIndex      Int       // Which chunk of the conversation
+  chunkText       String    @db.Text
+  embedding       Unsupported("vector(1536)")?
+  
+  createdAt       DateTime  @default(now())
+  
+  @@index([conversationId])
+}
+
+model CardEmbedding {
+  id        String    @id @default(cuid())
+  
+  cardId    String
+  card      KnowledgeCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  
+  content   String    @db.Text  // front + back combined
+  embedding Unsupported("vector(1536)")?
+  
+  createdAt DateTime  @default(now())
+  
+  @@index([cardId])
+}
+
+// ============================================================
+// AI Chat Sessions
+// ============================================================
+
+model AIChatSession {
+  id          String    @id @default(cuid())
+  userId      String
+  categoryIds String[]  // Selected categories for RAG context
+  title       String?   // Optional: conversation title (auto-generated from first message if not set)
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  
+  messages    AIChatMessage[]
+  
+  @@index([userId])
+  @@index([categoryIds])
+}
+
+model AIChatMessage {
+  id          String    @id @default(cuid())
+  role        String    // user, assistant
+  content     String    @db.Text
+  
+  sessionId   String
+  session     AIChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  
+  // References to source notes (for AI responses)
+  references  Json?     // [{conversationId, messageId, snippet}, ...]
+  
+  createdAt   DateTime  @default(now())
+  
+  @@index([sessionId])
+}
+
+// ============================================================
+// Generated Notes (AI 生成的结构化笔记)
+// ============================================================
+
+model GeneratedNote {
+  id                String    @id @default(cuid())
+  externalId        String?   // ID from browser extension
+  
+  categoryId        String
+  category          Category  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  categoryName      String    // Stored for reference even if category deleted
+  
+  markdown          String    @db.Text
+  conversationCount Int
+  provider          String    // AI provider used
+  model             String    // AI model used
+  
+  userId            String
+  
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  
+  // Related knowledge cards
+  cards             KnowledgeCard[]
+  
+  // Post embeds
+  postEmbeds        PostNote[]
+  
+  @@index([userId])
+  @@index([categoryId])
+}
+
+// ============================================================
+// Community Posts (社区帖子)
+// ============================================================
+
+model Post {
+  id          String    @id @default(cuid())
+  title       String
+  content     String    @db.Text  // Markdown格式，支持嵌入引用
+  
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // 权限控制
+  isPublic    Boolean   @default(true)
+  allowFork   Boolean   @default(true)  // 是否允许他人复制内容
+  
+  // 统计
+  viewCount   Int       @default(0)
+  likeCount   Int       @default(0)
+  forkCount   Int       @default(0)
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  
+  // 嵌入的内容
+  embeddedNotes      PostNote[]
+  embeddedCards      PostCard[]
+  embeddedCategories PostCategory[]
+  
+  // 标签
+  tags            PostTag[]
+  
+  // 互动
+  comments    PostComment[]
+  likes       PostLike[]
+  favorites   PostFavorite[]
+  forks       Fork[]
+  
+  @@index([userId])
+  @@index([isPublic])
+  @@index([createdAt])
+  @@index([likeCount])
+}
+
+model PostNote {
+  id              String    @id @default(cuid())
+  
+  postId          String
+  post            Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+  
+  generatedNoteId String
+  generatedNote   GeneratedNote @relation(fields: [generatedNoteId], references: [id], onDelete: Cascade)
+  
+  order           Int       @default(0)  // 嵌入顺序
+  
+  @@unique([postId, generatedNoteId])
+  @@index([postId])
+  @@index([generatedNoteId])
+}
+
+model PostCard {
+  id        String    @id @default(cuid())
+  
+  postId    String
+  post      Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+  
+  cardId    String
+  card      KnowledgeCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  
+  order     Int       @default(0)  // 嵌入顺序
+  
+  @@unique([postId, cardId])
+  @@index([postId])
+  @@index([cardId])
+}
+
+model PostCategory {
+  id          String    @id @default(cuid())
+  
+  postId      String
+  post        Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+  
+  categoryId  String?   // null表示未分区的对话
+  category    Category? @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  
+  order       Int       @default(0)  // 嵌入顺序
+  
+  @@unique([postId, categoryId])
+  @@index([postId])
+  @@index([categoryId])
+}
+
+model PostTag {
+  id        String    @id @default(cuid())
+  
+  postId    String
+  post      Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+  
+  name      String
+  
+  @@index([postId])
+  @@index([name])
+}
+
+model PostComment {
+  id        String    @id @default(cuid())
+  content   String    @db.Text
+  
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  postId    String
+  post      Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+  
+  // Nested comments
+  parentId  String?
+  parent    PostComment?  @relation("PostCommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies   PostComment[] @relation("PostCommentReplies")
+  
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  
+  @@index([postId])
+  @@index([userId])
+}
+
+model PostLike {
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  postId    String
+  post      Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+  
+  createdAt DateTime  @default(now())
+  
+  @@id([userId, postId])
+}
+
+model PostFavorite {
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  postId    String
+  post      Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+  
+  createdAt DateTime  @default(now())
+  
+  @@id([userId, postId])
+}
+
+model Fork {
+  id            String    @id @default(cuid())
+  sourceType    String    // 'note' | 'card' | 'category'
+  sourceId      String    // 原内容ID (可为 'uncategorized' 表示未分区)
+  targetId      String    // 复制后的新内容ID
+  
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  sourcePostId  String?   // 来源帖子
+  sourcePost    Post?     @relation(fields: [sourcePostId], references: [id], onDelete: SetNull)
+  
+  createdAt     DateTime  @default(now())
+  
+  @@index([userId])
+  @@index([sourcePostId])
+  @@index([sourceType, sourceId])
+}

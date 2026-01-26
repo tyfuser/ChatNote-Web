@@ -1,0 +1,350 @@
+import { Router } from 'express';
+import passport from 'passport';
+import { authenticate, optionalAuth } from '../middlewares/auth.js';
+import { validate } from '../middlewares/validate.js';
+
+// Controllers
+import * as authController from '../controllers/authController.js';
+import * as categoryController from '../controllers/categoryController.js';
+import * as conversationController from '../controllers/conversationController.js';
+import * as cardController from '../controllers/cardController.js';
+import * as shareController from '../controllers/shareController.js';
+import * as postController from '../controllers/postController.js';
+import * as forkController from '../controllers/forkController.js';
+import * as aiController from '../controllers/aiController.js';
+import * as searchController from '../controllers/searchController.js';
+import * as syncController from '../controllers/syncController.js';
+import * as noteController from '../controllers/noteController.js';
+import * as settingsController from '../controllers/settingsController.js';
+
+const router = Router();
+
+// ============================================================
+// Auth Routes
+// ============================================================
+
+router.post(
+  '/auth/register',
+  validate(authController.registerValidation),
+  authController.register
+);
+
+router.post(
+  '/auth/login',
+  validate(authController.loginValidation),
+  authController.login
+);
+
+router.get('/auth/me', authenticate, authController.getMe);
+router.put('/auth/me', authenticate, authController.updateProfile);
+router.post('/auth/refresh', authenticate, authController.refreshToken);
+
+// OAuth routes
+router.get(
+  '/auth/github',
+  passport.authenticate('github', { scope: ['user:email'] })
+);
+
+router.get(
+  '/auth/github/callback',
+  passport.authenticate('github', { session: false, failureRedirect: '/auth/error' }),
+  authController.oauthCallback
+);
+
+router.get(
+  '/auth/google',
+  passport.authenticate('google', { scope: ['profile', 'email'] })
+);
+
+router.get(
+  '/auth/google/callback',
+  passport.authenticate('google', { session: false, failureRedirect: '/auth/error' }),
+  authController.oauthCallback
+);
+
+// ============================================================
+// Category Routes
+// ============================================================
+
+router.get('/categories', authenticate, categoryController.getCategories);
+router.get('/categories/:id', authenticate, categoryController.getCategory);
+
+router.post(
+  '/categories',
+  authenticate,
+  validate(categoryController.createCategoryValidation),
+  categoryController.createCategory
+);
+
+router.post(
+  '/categories/sync',
+  authenticate,
+  validate(categoryController.syncCategoryValidation),
+  categoryController.syncCategory
+);
+
+router.put(
+  '/categories/:id',
+  authenticate,
+  validate(categoryController.updateCategoryValidation),
+  categoryController.updateCategory
+);
+
+router.delete('/categories/:id', authenticate, categoryController.deleteCategory);
+
+// ============================================================
+// Conversation Routes
+// ============================================================
+
+router.get('/conversations', authenticate, conversationController.getConversations);
+router.get('/conversations/download', authenticate, conversationController.downloadConversations);
+router.get('/conversations/:id', authenticate, conversationController.getConversation);
+
+router.post(
+  '/conversations',
+  authenticate,
+  validate(conversationController.createConversationValidation),
+  conversationController.createConversation
+);
+
+router.post('/conversations/sync', authenticate, conversationController.syncConversations);
+
+router.put(
+  '/conversations/:id',
+  authenticate,
+  validate(conversationController.updateConversationValidation),
+  conversationController.updateConversation
+);
+
+router.delete('/conversations/:id', authenticate, conversationController.deleteConversation);
+
+// Conversation editing routes (for mindmap preparation)
+router.patch('/conversations/:id/meaningful', authenticate, conversationController.setMeaningful);
+router.put('/conversations/:id/annotation', authenticate, conversationController.setAnnotation);
+router.put('/conversations/:id/messages/:messageId', authenticate, conversationController.updateMessage);
+router.delete('/conversations/:id/messages/:messageId', authenticate, conversationController.deleteMessage);
+router.patch('/conversations/:id/messages/:messageId/excluded', authenticate, conversationController.setMessageExcluded);
+
+// ============================================================
+// Knowledge Card Routes
+// ============================================================
+
+router.get('/cards', authenticate, cardController.getCards);
+router.get('/cards/due', authenticate, cardController.getDueCards);
+router.get('/cards/stats', authenticate, cardController.getReviewStats);
+router.get('/cards/category/:categoryId', authenticate, cardController.getCardsByCategory);
+router.get('/cards/note/:noteId', authenticate, cardController.getCardsByNote);
+router.get('/cards/:id', authenticate, cardController.getCard);
+
+router.post(
+  '/cards',
+  authenticate,
+  validate(cardController.createCardValidation),
+  cardController.createCard
+);
+
+router.post(
+  '/cards/batch',
+  authenticate,
+  validate(cardController.batchSaveValidation),
+  cardController.batchSave
+);
+
+router.post('/cards/generate', authenticate, cardController.generateCards);
+
+router.post(
+  '/cards/:id/review',
+  authenticate,
+  validate(cardController.reviewCardValidation),
+  cardController.reviewCard
+);
+
+router.put('/cards/:id', authenticate, cardController.updateCard);
+router.delete('/cards/:id', authenticate, cardController.deleteCard);
+
+// ============================================================
+// Share & Community Routes
+// ============================================================
+
+router.get('/shares', optionalAuth, shareController.getPublicShares);
+router.get('/shares/my', authenticate, shareController.getMyShares);
+router.get('/shares/favorites', authenticate, shareController.getMyFavorites);
+router.get('/shares/:id', optionalAuth, shareController.getShare);
+
+router.post(
+  '/shares',
+  authenticate,
+  validate(shareController.createShareValidation),
+  shareController.createShare
+);
+
+router.put('/shares/:id', authenticate, shareController.updateShare);
+router.delete('/shares/:id', authenticate, shareController.deleteShare);
+
+router.post('/shares/:id/like', authenticate, shareController.toggleLike);
+router.post('/shares/:id/favorite', authenticate, shareController.toggleFavorite);
+
+router.post(
+  '/shares/:id/comments',
+  authenticate,
+  validate(shareController.createCommentValidation),
+  shareController.addComment
+);
+
+router.delete('/shares/:shareId/comments/:commentId', authenticate, shareController.deleteComment);
+
+// ============================================================
+// Community Posts Routes
+// ============================================================
+
+router.get('/posts', optionalAuth, postController.getPosts);
+router.get('/posts/my', authenticate, postController.getMyPosts);
+router.get('/posts/favorites', authenticate, postController.getMyFavorites);
+router.get('/posts/tags/popular', postController.getPopularTags);
+router.get('/posts/:id', optionalAuth, postController.getPost);
+
+router.post(
+  '/posts',
+  authenticate,
+  validate(postController.createPostValidation),
+  postController.createPost
+);
+
+router.post(
+  '/posts/suggest-title',
+  authenticate,
+  validate(postController.suggestTitleValidation),
+  postController.suggestTitle
+);
+
+router.put(
+  '/posts/:id',
+  authenticate,
+  validate(postController.updatePostValidation),
+  postController.updatePost
+);
+
+router.delete('/posts/:id', authenticate, postController.deletePost);
+
+router.post('/posts/:id/like', authenticate, postController.toggleLike);
+router.post('/posts/:id/favorite', authenticate, postController.toggleFavorite);
+
+router.post('/posts/:id/comments', authenticate, postController.addComment);
+router.delete('/posts/:postId/comments/:commentId', authenticate, postController.deleteComment);
+
+// Fork routes
+router.post('/posts/:postId/fork', authenticate, forkController.batchFork);
+router.post('/posts/:postId/fork/note/:noteId', authenticate, forkController.forkNote);
+router.post('/posts/:postId/fork/card/:cardId', authenticate, forkController.forkCard);
+router.post('/posts/:postId/fork/category/:categoryId', authenticate, forkController.forkCategory);
+router.get('/forks', authenticate, forkController.getMyForks);
+
+// ============================================================
+// AI Assistant Routes
+// ============================================================
+
+router.get('/ai/sessions', authenticate, aiController.getSessions);
+router.get('/ai/sessions/category/:categoryId', authenticate, aiController.getSessionsByCategory);
+router.get('/ai/sessions/:id', authenticate, aiController.getSessionMessages);
+
+router.post(
+  '/ai/sessions',
+  authenticate,
+  validate(aiController.createSessionValidation),
+  aiController.createSession
+);
+
+router.post(
+  '/ai/sessions/:id/chat',
+  authenticate,
+  validate(aiController.chatValidation),
+  aiController.chat
+);
+
+router.post('/ai/sessions/:id/clear', authenticate, aiController.clearSession);
+
+router.patch('/ai/sessions/:id', authenticate, aiController.updateSession);
+
+router.delete('/ai/sessions/:id', authenticate, aiController.deleteSession);
+
+router.post(
+  '/ai/ask',
+  authenticate,
+  validate(aiController.chatValidation),
+  aiController.quickAsk
+);
+
+// ============================================================
+// Search & Export Routes
+// ============================================================
+
+router.get(
+  '/search',
+  authenticate,
+  validate(searchController.searchValidation),
+  searchController.searchContent
+);
+
+router.get('/search/suggestions', authenticate, searchController.getSuggestions);
+
+router.get('/export', authenticate, searchController.exportData);
+router.get('/export/stats', authenticate, searchController.getStats);
+router.get('/stats', authenticate, searchController.getUserStats);
+
+// ============================================================
+// Generated Notes Routes
+// ============================================================
+
+router.get(
+  '/notes/generated',
+  authenticate,
+  validate(noteController.getGeneratedNotesValidation),
+  noteController.getGeneratedNotes
+);
+
+router.get('/notes/generated/category/:categoryId', authenticate, noteController.getLatestNoteByCategory);
+router.get('/notes/generated/:id', authenticate, noteController.getGeneratedNote);
+
+router.post(
+  '/notes/generated',
+  authenticate,
+  validate(noteController.createGeneratedNoteValidation),
+  noteController.createGeneratedNote
+);
+
+router.post(
+  '/notes/generate',
+  authenticate,
+  validate(noteController.generateNoteValidation),
+  noteController.generateNote
+);
+
+router.put('/notes/generated/:id', authenticate, noteController.updateGeneratedNote);
+router.delete('/notes/generated/:id', authenticate, noteController.deleteGeneratedNote);
+
+// ============================================================
+// Settings Routes
+// ============================================================
+
+router.get('/settings/ai', authenticate, settingsController.getAISettings);
+router.get('/settings/ai/full', authenticate, settingsController.getFullAISettings);
+router.put(
+  '/settings/ai',
+  authenticate,
+  validate(settingsController.updateAISettingsValidation),
+  settingsController.updateAISettings
+);
+router.post('/settings/ai/models', authenticate, settingsController.fetchModels);
+router.delete('/settings/ai', authenticate, settingsController.deleteAISettings);
+
+// ============================================================
+// Sync Routes (for browser extension)
+// ============================================================
+
+router.get('/sync/status', authenticate, syncController.getSyncStatus);
+router.get('/sync/full', authenticate, syncController.fullSync);
+router.get('/sync/incremental', authenticate, syncController.incrementalSync);
+router.post('/sync/conversation', authenticate, syncController.syncConversation);
+router.post('/sync/conversations', authenticate, syncController.syncConversations);
+
+export default router;

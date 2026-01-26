@@ -1,0 +1,284 @@
+import { Request, Response } from 'express';
+import { body } from 'express-validator';
+import { prisma } from '../config/database.js';
+import { sendSuccess, sendError } from '../utils/response.js';
+import { asyncHandler } from '../middlewares/errorHandler.js';
+
+// AI Settings interface
+interface AISettings {
+  provider: string;
+  apiKey: string;
+  baseUrl?: string;
+  selectedModel?: string;
+}
+
+// Validation rules
+export const updateAISettingsValidation = [
+  body('provider').optional().trim(),
+  body('apiKey').optional().trim(),
+  body('baseUrl').optional().trim(),
+  body('selectedModel').optional().trim(),
+];
+
+/**
+ * Get current user's AI settings
+ * GET /api/settings/ai
+ */
+export const getAISettings = asyncHandler(async (req: Request, res: Response) => {
+  const user = await prisma.user.findUnique({
+    where: { id: req.user!.id },
+    select: { aiSettings: true },
+  });
+
+  if (!user) {
+    return sendError(res, '用户不存在', 404);
+  }
+
+  // Mask the API key for security (show only last 4 chars)
+  const settings = user.aiSettings as AISettings | null;
+  if (settings?.apiKey) {
+    settings.apiKey = maskApiKey(settings.apiKey);
+  }
+
+  sendSuccess(res, settings || {});
+});
+
+/**
+ * Update current user's AI settings
+ * PUT /api/settings/ai
+ */
+export const updateAISettings = asyncHandler(async (req: Request, res: Response) => {
+  const { provider, apiKey, baseUrl, selectedModel } = req.body;
+  const userId = req.user!.id;
+
+  // Get current settings
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { aiSettings: true },
+  });
+
+  const currentSettings = (user?.aiSettings as AISettings) || {};
+
+  // Only update provided fields
+  // If apiKey is masked (contains ***), keep the original
+  const newSettings: AISettings = {
+    provider: provider ?? currentSettings.provider ?? '',
+    apiKey: apiKey && !apiKey.includes('***') ? apiKey : currentSettings.apiKey ?? '',
+    baseUrl: baseUrl ?? currentSettings.baseUrl,
+    selectedModel: selectedModel ?? currentSettings.selectedModel,
+  };
+
+  await prisma.user.update({
+    where: { id: userId },
+    data: { aiSettings: newSettings },
+  });
+
+  // Return masked settings
+  const maskedSettings = { ...newSettings };
+  if (maskedSettings.apiKey) {
+    maskedSettings.apiKey = maskApiKey(maskedSettings.apiKey);
+  }
+
+  sendSuccess(res, maskedSettings);
+});
+
+/**
+ * Get full AI settings (for plugin sync, includes unmasked API key)
+ * GET /api/settings/ai/full
+ */
+export const getFullAISettings = asyncHandler(async (req: Request, res: Response) => {
+  const user = await prisma.user.findUnique({
+    where: { id: req.user!.id },
+    select: { aiSettings: true },
+  });
+
+  if (!user) {
+    return sendError(res, '用户不存在', 404);
+  }
+
+  sendSuccess(res, user.aiSettings || {});
+});
+
+/**
+ * Delete AI settings
+ * DELETE /api/settings/ai
+ */
+export const deleteAISettings = asyncHandler(async (req: Request, res: Response) => {
+  await prisma.user.update({
+    where: { id: req.user!.id },
+    data: { aiSettings: null },
+  });
+
+  sendSuccess(res, { message: 'AI 设置已清除' });
+});
+
+/**
+ * Fetch available models from AI provider
+ * POST /api/settings/ai/models
+ */
+export const fetchModels = asyncHandler(async (req: Request, res: Response) => {
+  const { provider, apiKey, baseUrl } = req.body;
+
+  if (!provider || !apiKey) {
+    return sendError(res, '请提供 provider 和 apiKey', 400);
+  }
+
+  try {
+    let models: { id: string; name: string }[] = [];
+
+    if (provider === 'openai' || provider === 'deepseek' || provider === 'custom') {
+      // OpenAI-compatible API
+      const baseUrlToUse = baseUrl || (provider === 'deepseek' ? 'https://api.deepseek.com' : 'https://api.openai.com/v1');
+      
+      const response = await fetch(`${baseUrlToUse}/models`, {
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+      });
+
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        throw new Error(error.error?.message || `HTTP ${response.status}`);
+      }
+
+      const data = await response.json();
+      
+      // Filter and sort models
+      models = (data.data || [])
+        .filter((model: any) => {
+          const id = model.id.toLowerCase();
+          // For DeepSeek, include chat models
+          if (provider === 'deepseek') {
+            return id.includes('chat') || id.includes('deepseek');
+          }
+          // For OpenAI, include GPT models
+          if (provider === 'openai') {
+            return id.includes('gpt') && 
+                   !id.includes('instruct') &&
+                   !id.includes('vision') &&
+                   !id.includes('realtime');
+          }
+          // For custom, include all
+          return true;
+        })
+        .map((model: any) => ({
+          id: model.id,
+          name: formatModelName(model.id),
+        }))
+        .sort((a: any, b: any) => {
+          // Priority order for common models
+          const priority = ['gpt-4o', 'gpt-4-turbo', 'gpt-4', 'gpt-3.5-turbo', 'deepseek-chat', 'deepseek-coder'];
+          const aIndex = priority.findIndex(p => a.id.includes(p));
+          const bIndex = priority.findIndex(p => b.id.includes(p));
+          
+          if (aIndex !== -1 && bIndex !== -1) return aIndex - bIndex;
+          if (aIndex !== -1) return -1;
+          if (bIndex !== -1) return 1;
+          return a.id.localeCompare(b.id);
+        });
+    } else if (provider === 'anthropic') {
+      // Anthropic doesn't have a models list API, return known models
+      models = [
+        { id: 'claude-3-5-sonnet-20241022', name: 'Claude 3.5 Sonnet' },
+        { id: 'claude-3-5-haiku-20241022', name: 'Claude 3.5 Haiku' },
+        { id: 'claude-3-opus-20240229', name: 'Claude 3 Opus' },
+        { id: 'claude-3-sonnet-20240229', name: 'Claude 3 Sonnet' },
+        { id: 'claude-3-haiku-20240307', name: 'Claude 3 Haiku' },
+      ];
+    } else if (provider === 'google') {
+      // Google Gemini API - try dynamic fetch, fallback to static list
+      const defaultGeminiModels = [
+        { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash' },
+        { id: 'gemini-2.0-flash-lite', name: 'Gemini 2.0 Flash Lite' },
+        { id: 'gemini-1.5-pro', name: 'Gemini 1.5 Pro' },
+        { id: 'gemini-1.5-flash', name: 'Gemini 1.5 Flash' },
+        { id: 'gemini-1.5-flash-8b', name: 'Gemini 1.5 Flash 8B' },
+        { id: 'gemini-pro', name: 'Gemini Pro' },
+      ];
+
+      try {
+        const response = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`
+        );
+
+        if (!response.ok) {
+          const error = await response.json().catch(() => ({}));
+          // If it's a location error, use default models
+          if (error.error?.message?.includes('location') || error.error?.status === 'PERMISSION_DENIED') {
+            console.log('Gemini API not available in this region, using default models');
+            models = defaultGeminiModels;
+          } else {
+            throw new Error(error.error?.message || `HTTP ${response.status}`);
+          }
+        } else {
+          const data = await response.json();
+          
+          models = (data.models || [])
+            .filter((model: any) => {
+              const methods = model.supportedGenerationMethods || [];
+              return methods.includes('generateContent');
+            })
+            .map((model: any) => ({
+              id: model.name.replace('models/', ''),
+              name: model.displayName || model.name.replace('models/', ''),
+            }))
+            .sort((a: any, b: any) => {
+              const priority = ['gemini-2.0', 'gemini-1.5', 'gemini-pro'];
+              const aIndex = priority.findIndex(p => a.id.includes(p));
+              const bIndex = priority.findIndex(p => b.id.includes(p));
+              
+              if (aIndex !== -1 && bIndex !== -1) return aIndex - bIndex;
+              if (aIndex !== -1) return -1;
+              if (bIndex !== -1) return 1;
+              return a.id.localeCompare(b.id);
+            });
+        }
+      } catch (fetchError: any) {
+        // Network error or other issues, use default models
+        console.log('Failed to fetch Gemini models, using defaults:', fetchError.message);
+        models = defaultGeminiModels;
+      }
+    } else {
+      return sendError(res, '不支持的 provider', 400);
+    }
+
+    sendSuccess(res, { models });
+  } catch (error: any) {
+    console.error('Fetch models error:', error);
+    
+    // Parse error message for user-friendly response
+    const message = error?.message || String(error);
+    if (message.includes('401') || message.includes('Unauthorized') || message.includes('API key')) {
+      return sendError(res, 'API Key 无效，请检查配置', 401);
+    }
+    if (message.includes('403')) {
+      return sendError(res, 'API Key 权限不足', 403);
+    }
+    if (message.includes('429') || message.includes('rate limit')) {
+      return sendError(res, '请求过于频繁，请稍后重试', 429);
+    }
+    
+    return sendError(res, `获取模型列表失败: ${message}`, 500);
+  }
+});
+
+// Helper function to format model name
+function formatModelName(id: string): string {
+  const cleaned = id
+    .replace(/-\d{4}-\d{2}-\d{2}$/, '')
+    .replace(/-\d{4}$/, '');
+  
+  return cleaned
+    .split('-')
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
+// Helper function to mask API key
+function maskApiKey(key: string): string {
+  if (key.length <= 8) {
+    return '****' + key.slice(-4);
+  }
+  return key.slice(0, 4) + '****' + key.slice(-4);
+}
