@@ -70,7 +70,7 @@ export const updateAISettings = asyncHandler(async (req: Request, res: Response)
 
   await prisma.user.update({
     where: { id: userId },
-    data: { aiSettings: newSettings as unknown as Record<string, unknown> },
+    data: { aiSettings: JSON.parse(JSON.stringify(newSettings)) },
   });
 
   // Return masked settings

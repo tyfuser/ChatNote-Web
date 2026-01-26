@@ -14,7 +14,7 @@ import { config } from '../config/env.js';
 const openai = config.openai.apiKey ? new OpenAI({ apiKey: config.openai.apiKey }) : null;
 
 const EMBEDDING_MODEL = 'text-embedding-3-small';
-const _EMBEDDING_DIMENSIONS = 1536; // Used for pgvector configuration
+// EMBEDDING_DIMENSIONS = 1536 - configured in pgvector schema
 const CHUNK_SIZE = 1000; // characters per chunk
 const CHUNK_OVERLAP = 200;
 
