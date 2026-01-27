@@ -335,7 +335,7 @@ const tutorialSteps = [
                 { label: 'Hooks', angle: -60, delay: 0.4 },
                 { label: '组件', angle: 0, delay: 0.5 },
                 { label: '状态管理', angle: 60, delay: 0.6 },
-              ].map((node, i) => (
+              ].map((node) => (
                 <motion.div
                   key={node.label}
                   initial={{ scale: 0, opacity: 0 }}
