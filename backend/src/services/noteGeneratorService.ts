@@ -5,7 +5,7 @@
  */
 
 import { prisma } from '../config/database.js';
-import { callAI, callAIStream, getAIOptions, AICallOptions } from './aiProviderService.js';
+import { callAI, callAIStream, getAIOptions } from './aiProviderService.js';
 
 // ============================================================
 // Prompt Templates (Split generation for better truncation handling)
