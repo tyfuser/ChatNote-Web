@@ -15,6 +15,8 @@ import {
   ComputerDesktopIcon,
   ArrowRightOnRectangleIcon,
   MapIcon,
+  AcademicCapIcon,
+  PuzzlePieceIcon,
 } from '@heroicons/react/24/outline';
 import { useAuthStore } from '../../stores/authStore';
 import { useThemeStore } from '../../stores/themeStore';
@@ -27,6 +29,7 @@ const navigation = [
   { name: '卡片', href: '/cards', icon: RectangleStackIcon },
   { name: '社区', href: '/community', icon: UserGroupIcon },
   { name: 'AI助手', href: '/ai', icon: SparklesIcon },
+  { name: '使用教程', href: '/tutorial', icon: AcademicCapIcon },
 ];
 
 const themeIcons = {
@@ -109,6 +112,17 @@ export default function MainLayout() {
                 {item.name}
               </NavLink>
             ))}
+            
+            {/* 下载插件入口 */}
+            <a
+              href="https://chromewebstore.google.com/detail/chatnote"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-3 px-4 py-3 mt-4 rounded-xl font-medium transition-all duration-200 bg-gradient-to-r from-primary-500 to-primary-600 text-white hover:from-primary-600 hover:to-primary-700 shadow-sm"
+            >
+              <PuzzlePieceIcon className="w-5 h-5" />
+              下载浏览器插件
+            </a>
           </nav>
           
           {/* User section */}

@@ -22,6 +22,7 @@ import AIAssistant from './pages/AIAssistant';
 import Auth from './pages/Auth';
 import AuthCallback from './pages/AuthCallback';
 import Settings from './pages/Settings';
+import Tutorial from './pages/Tutorial';
 
 // Protected Route Component
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -80,6 +81,7 @@ function App() {
         <Route path="/community/:id" element={<ShareDetail />} />
         <Route path="/ai" element={<AIAssistant />} />
         <Route path="/settings" element={<Settings />} />
+        <Route path="/tutorial" element={<Tutorial />} />
       </Route>
       
       {/* Catch all */}
