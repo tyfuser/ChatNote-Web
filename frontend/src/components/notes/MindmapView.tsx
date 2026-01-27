@@ -28,6 +28,7 @@ interface Props {
   title?: string;
   editable?: boolean;
   onSave?: (markdown: string) => void;
+  isStreaming?: boolean;  // Whether streaming is active
 }
 
 interface ParsedNode {
@@ -49,10 +50,13 @@ interface EditingNode {
   rect: DOMRect;
 }
 
-export const MindmapView: React.FC<Props> = ({ markdown, title, editable = false, onSave }) => {
+export const MindmapView: React.FC<Props> = ({ markdown, title, editable = false, onSave, isStreaming = false }) => {
   const svgRef = useRef<SVGSVGElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const markmapRef = useRef<Markmap | null>(null);
+  const transformerRef = useRef<Transformer | null>(null);
+  const prevMarkdownRef = useRef<string>('');
+  const streamingInitializedRef = useRef(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isEditMode, setIsEditMode] = useState(false);
   const [isSourceMode, setIsSourceMode] = useState(false); // Markdown source editor mode
@@ -61,6 +65,7 @@ export const MindmapView: React.FC<Props> = ({ markdown, title, editable = false
   const [contextMenu, setContextMenu] = useState<ContextMenu | null>(null);
   const [editingNode, setEditingNode] = useState<EditingNode | null>(null);
   const [parsedNodes, setParsedNodes] = useState<ParsedNode[]>([]);
+  const [streamingLines, setStreamingLines] = useState<number>(0);
 
   // Parse markdown to node structure
   const parseMarkdown = useCallback((md: string): ParsedNode[] => {
@@ -143,10 +148,135 @@ export const MindmapView: React.FC<Props> = ({ markdown, title, editable = false
     setParsedNodes(parseMarkdown(currentMarkdown));
   }, [currentMarkdown, parseMarkdown]);
 
-  // Render mindmap
-  useEffect(() => {
-    if (!svgRef.current || !containerRef.current || !currentMarkdown) return;
+  // Check if markdown has enough content to render
+  const hasValidContent = useCallback((md: string): boolean => {
+    if (!md || md.trim().length < 3) return false;
+    // Check if it has at least one valid heading or list item
+    return /^#+\s+.+/m.test(md) || /^\s*-\s+.+/m.test(md);
+  }, []);
 
+  // Initialize or update mindmap for streaming
+  useEffect(() => {
+    if (!svgRef.current || !containerRef.current) return;
+
+    // For streaming mode, use incremental updates
+    if (isStreaming) {
+      // Wait until we have valid content to start rendering
+      if (!hasValidContent(currentMarkdown)) {
+        return;
+      }
+      
+      // Initialize transformer if needed
+      if (!transformerRef.current) {
+        transformerRef.current = new Transformer();
+      }
+
+      const transformer = transformerRef.current;
+      const container = containerRef.current;
+      const rect = container.getBoundingClientRect();
+      
+      // Ensure valid dimensions
+      const width = Math.max(rect.width || 600, 300);
+      const height = Math.max(rect.height || 400, 300);
+      
+      // Skip if dimensions are invalid
+      if (isNaN(width) || isNaN(height) || width <= 0 || height <= 0) {
+        console.warn('[MindmapView] Invalid container dimensions, skipping render');
+        return;
+      }
+
+      // Initialize markmap on first streaming render
+      if (!markmapRef.current || !streamingInitializedRef.current) {
+        svgRef.current.setAttribute('width', String(width));
+        svgRef.current.setAttribute('height', String(height));
+        svgRef.current.style.width = `${width}px`;
+        svgRef.current.style.height = `${height}px`;
+        svgRef.current.innerHTML = '';
+
+        try {
+          const { root } = transformer.transform(currentMarkdown);
+          
+          // Validate root before creating markmap
+          if (!root || !root.content) {
+            console.warn('[MindmapView] Invalid root data, skipping initialization');
+            return;
+          }
+          
+          markmapRef.current = Markmap.create(svgRef.current, {
+            autoFit: false, // Disable autoFit to prevent NaN issues
+            duration: 300, // Faster animation for streaming
+            maxWidth: 300,
+            paddingX: 20,
+            initialExpandLevel: 10, // Expand all nodes by default
+          }, root);
+          
+          // Manual fit after creation with delay
+          setTimeout(() => {
+            try {
+              if (markmapRef.current && svgRef.current) {
+                const svgRect = svgRef.current.getBoundingClientRect();
+                if (svgRect.width > 0 && svgRect.height > 0) {
+                  markmapRef.current.fit();
+                }
+              }
+            } catch (e) {
+              console.warn('[MindmapView] fit() error during init:', e);
+            }
+          }, 100);
+          
+          streamingInitializedRef.current = true;
+          prevMarkdownRef.current = currentMarkdown;
+          
+          // Add typewriter CSS class
+          svgRef.current.classList.add('streaming-mindmap');
+        } catch (error) {
+          console.error('[MindmapView] 流式初始化失败:', error);
+        }
+      } else {
+        // Incremental update - only if markdown changed
+        if (currentMarkdown !== prevMarkdownRef.current) {
+          try {
+            const { root } = transformer.transform(currentMarkdown);
+            
+            // Validate root before updating
+            if (!root || !root.content) {
+              return;
+            }
+            
+            // Use setData for incremental updates without destroying
+            markmapRef.current.setData(root);
+            
+            // Count lines for progress indicator
+            const lines = currentMarkdown.split('\n').filter(l => l.trim()).length;
+            setStreamingLines(lines);
+            
+            prevMarkdownRef.current = currentMarkdown;
+            
+            // Mark new nodes for animation
+            setTimeout(() => {
+              const allNodes = svgRef.current?.querySelectorAll('.markmap-node');
+              allNodes?.forEach((node) => {
+                if (!node.classList.contains('animated')) {
+                  node.classList.add('new-node', 'animated');
+                  // Remove animation class after it plays
+                  setTimeout(() => node.classList.remove('new-node'), 500);
+                }
+              });
+            }, 50);
+          } catch (error) {
+            console.error('[MindmapView] 流式更新失败:', error);
+          }
+        }
+      }
+      return;
+    }
+    
+    // Non-streaming mode: full re-render
+    streamingInitializedRef.current = false;
+    
+    // Non-streaming mode needs valid content
+    if (!hasValidContent(currentMarkdown)) return;
+    
     // Delay rendering to ensure container is properly laid out
     const initTimer = setTimeout(() => {
       if (!svgRef.current || !containerRef.current) return;
@@ -164,6 +294,7 @@ export const MindmapView: React.FC<Props> = ({ markdown, title, editable = false
       svgRef.current.style.width = `${width}px`;
       svgRef.current.style.height = `${height}px`;
       svgRef.current.innerHTML = '';
+      svgRef.current.classList.remove('streaming-mindmap');
 
       try {
         const transformer = new Transformer();
@@ -174,7 +305,7 @@ export const MindmapView: React.FC<Props> = ({ markdown, title, editable = false
           duration: 500,
           maxWidth: 300,
           paddingX: 20,
-          initialExpandLevel: 3,
+          initialExpandLevel: 10, // Expand all nodes by default
         }, root);
 
       // Add click handlers for editing in edit mode
@@ -238,12 +369,21 @@ export const MindmapView: React.FC<Props> = ({ markdown, title, editable = false
 
     return () => {
       clearTimeout(initTimer);
-      if (markmapRef.current) {
+      if (!isStreaming && markmapRef.current) {
         markmapRef.current.destroy();
         markmapRef.current = null;
       }
     };
-  }, [currentMarkdown, isEditMode, editable, isSourceMode, parsedNodes]);
+  }, [currentMarkdown, isEditMode, editable, isSourceMode, parsedNodes, isStreaming]);
+  
+  // Reset streaming state when streaming ends
+  useEffect(() => {
+    if (!isStreaming && streamingInitializedRef.current) {
+      streamingInitializedRef.current = false;
+      prevMarkdownRef.current = '';
+      setStreamingLines(0);
+    }
+  }, [isStreaming]);
 
   // Update when markdown prop changes
   useEffect(() => {
@@ -406,6 +546,47 @@ export const MindmapView: React.FC<Props> = ({ markdown, title, editable = false
           : 'h-full min-h-[500px] bg-surface-50 dark:bg-surface-800 rounded-xl overflow-hidden'
       }`}
     >
+      {/* Streaming CSS styles */}
+      <style>{`
+        .streaming-mindmap .markmap-node.new-node {
+          animation: nodeAppear 0.4s ease-out;
+        }
+        
+        .streaming-mindmap .markmap-node.new-node .markmap-foreign {
+          animation: typewriter 0.5s steps(20, end);
+          overflow: hidden;
+        }
+        
+        @keyframes nodeAppear {
+          from {
+            opacity: 0;
+            transform: scale(0.8);
+          }
+          to {
+            opacity: 1;
+            transform: scale(1);
+          }
+        }
+        
+        @keyframes typewriter {
+          from {
+            max-width: 0;
+          }
+          to {
+            max-width: 300px;
+          }
+        }
+        
+        .streaming-indicator {
+          animation: pulse 1.5s ease-in-out infinite;
+        }
+        
+        @keyframes pulse {
+          0%, 100% { opacity: 1; }
+          50% { opacity: 0.5; }
+        }
+      `}</style>
+      
       {/* 工具栏 */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-surface-200 dark:border-surface-700 bg-white dark:bg-surface-800 flex-shrink-0">
         <div className="flex items-center gap-2">
@@ -413,7 +594,13 @@ export const MindmapView: React.FC<Props> = ({ markdown, title, editable = false
           <span className="font-semibold text-surface-800 dark:text-surface-200">
             {title || '思维导图'}
           </span>
-          {hasChanges && (
+          {isStreaming && (
+            <span className="streaming-indicator text-xs px-2 py-0.5 rounded-full bg-primary-100 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300 flex items-center gap-1">
+              <span className="inline-block w-2 h-2 rounded-full bg-primary-500 animate-pulse"></span>
+              生成中... ({streamingLines} 行)
+            </span>
+          )}
+          {hasChanges && !isStreaming && (
             <span className="text-xs px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300">
               未保存
             </span>

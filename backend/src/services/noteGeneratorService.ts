@@ -5,7 +5,7 @@
  */
 
 import { prisma } from '../config/database.js';
-import { callAI, getAIOptions } from './aiProviderService.js';
+import { callAI, callAIStream, getAIOptions, AICallOptions } from './aiProviderService.js';
 
 // ============================================================
 // Prompt Templates (Split generation for better truncation handling)
@@ -603,6 +603,231 @@ export async function saveReviewedCards(
       success: false,
       savedCount: 0,
       error: error instanceof Error ? error.message : '保存卡片失败',
+    };
+  }
+}
+
+// ============================================================
+// Streaming Note Generation
+// ============================================================
+
+export interface StreamGenerateNoteEvent {
+  type: 'chunk' | 'mindmap_done' | 'cards' | 'done' | 'error';
+  content?: string;         // For 'chunk' events
+  markdown?: string;        // For 'mindmap_done' event (full markdown)
+  cards?: KnowledgeCardData[];  // For 'cards' event
+  conversations?: Array<{   // For 'done' event
+    id: string;
+    title: string;
+    messages: Array<{ role: string; content: string; }>;
+  }>;
+  noteId?: string;          // For 'done' event (saved note ID)
+  error?: string;           // For 'error' event
+  provider?: string;        // For 'done' event
+  model?: string;           // For 'done' event
+}
+
+/**
+ * Generate note with streaming output
+ * Yields events as the generation progresses
+ */
+export async function* generateNoteStream(
+  userId: string,
+  categoryId: string,
+  aiConfig?: GenerateNoteAIConfig
+): AsyncGenerator<StreamGenerateNoteEvent, void, unknown> {
+  try {
+    // Get category
+    const category = await prisma.category.findFirst({
+      where: { id: categoryId, userId },
+    });
+
+    if (!category) {
+      yield { type: 'error', error: '分区不存在' };
+      return;
+    }
+
+    // Get ALL meaningful conversations in category
+    const allConversations = await prisma.conversation.findMany({
+      where: { 
+        categoryId, 
+        userId,
+        isMeaningful: true,
+      },
+      include: {
+        messages: {
+          where: { isExcluded: false },
+          orderBy: { timestamp: 'asc' },
+        },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    const conversations = allConversations.filter(c => c.messages.length > 0);
+
+    console.log(`[NoteGenerator:Stream] Found ${conversations.length} meaningful conversations in category ${category.name}`);
+
+    if (conversations.length === 0) {
+      yield { type: 'error', error: '该分区内没有对话' };
+      return;
+    }
+
+    // Check content size
+    const estimatedTokens = estimateTokenCount(conversations);
+    if (estimatedTokens > 100000) {
+      yield { type: 'error', error: `对话内容过多（约 ${estimatedTokens} tokens），请减少对话数量后重试` };
+      return;
+    }
+
+    // Get AI options
+    const aiOptions = await getAIOptions(userId, {
+      provider: aiConfig?.provider,
+      model: aiConfig?.model,
+    });
+
+    const conversationText = formatConversationsToText(conversations);
+    const conversationIdList = conversations.map(c => `- ${c.id}: ${c.title || '未命名'}`).join('\n');
+    
+    console.log('[NoteGenerator:Stream] Starting streaming generation...');
+    console.log('[NoteGenerator:Stream] Provider:', aiOptions.provider, 'Model:', aiOptions.model);
+
+    // ============================================================
+    // Step 1: Stream mindmap generation
+    // ============================================================
+    const mindmapPrompt = `## 分区名称
+${category.name}
+
+## 对话内容（共 ${conversations.length} 个对话）
+${conversationText}
+
+---
+**要求：**
+1. 请根据以上【所有 ${conversations.length} 个对话】的内容，生成结构化思维导图
+2. 主题使用「${category.name}」
+3. 必须覆盖每个对话中的核心知识点
+4. 确保不遗漏任何对话的内容`;
+
+    let fullMarkdown = '';
+    
+    // Stream mindmap content
+    for await (const chunk of callAIStream(aiOptions, MINDMAP_PROMPT, mindmapPrompt, 6000)) {
+      fullMarkdown += chunk;
+      yield { type: 'chunk', content: chunk };
+    }
+
+    console.log('[NoteGenerator:Stream] Mindmap streaming complete, length:', fullMarkdown.length);
+    
+    // Send mindmap_done event with full markdown
+    yield { type: 'mindmap_done', markdown: fullMarkdown.trim() };
+
+    // ============================================================
+    // Step 2: Generate cards (non-streaming, since it's JSON)
+    // ============================================================
+    const cardsPrompt = `## 对话ID列表（必须使用这些真实ID）
+${conversationIdList}
+
+## 思维导图内容
+${fullMarkdown}
+
+---
+**要求：**
+1. 根据思维导图中的知识点，生成知识卡片
+2. 每个重要知识点生成一张卡片（至少 3 张卡片）
+3. conversationIds 必须使用上面提供的真实对话ID
+4. 直接输出 JSON 数组，不要添加任何包裹`;
+
+    console.log('[NoteGenerator:Stream] Generating cards...');
+    let cardsResponse = await callAI(aiOptions, CARDS_PROMPT, cardsPrompt, 4000);
+    
+    // Check for truncation
+    if (isResponseTruncated(cardsResponse, 'cards')) {
+      console.log('[NoteGenerator:Stream] Cards JSON truncated, continuing...');
+      cardsResponse = await continueGeneration(aiOptions, cardsResponse, 2000);
+    }
+
+    // Parse cards
+    let cards: KnowledgeCardData[] = [];
+    try {
+      let cleanedCards = cardsResponse.trim();
+      if (cleanedCards.startsWith('```json')) {
+        cleanedCards = cleanedCards.replace(/^```json\s*/, '').replace(/\s*```$/, '');
+      } else if (cleanedCards.startsWith('```')) {
+        cleanedCards = cleanedCards.replace(/^```\s*/, '').replace(/\s*```$/, '');
+      }
+      
+      const jsonMatch = cleanedCards.match(/\[[\s\S]*\]/);
+      if (jsonMatch) {
+        cards = parseCardsJSON(jsonMatch[0]);
+      }
+    } catch (e) {
+      console.error('[NoteGenerator:Stream] Failed to parse cards:', e);
+    }
+
+    // Fallback if no cards
+    if (cards.length === 0) {
+      console.log('[NoteGenerator:Stream] No cards, trying fallback...');
+      const fallbackPrompt = `根据以下对话ID和思维导图，生成3-5张知识卡片。
+
+对话ID: ${conversations.map(c => c.id).join(', ')}
+
+思维导图摘要:
+${fullMarkdown.substring(0, 2000)}
+
+直接输出JSON数组格式:
+[{"title":"标题","content":"内容","tags":["标签"],"conversationIds":["id"]}]`;
+      
+      const fallbackResponse = await callAI(aiOptions, '生成知识卡片', fallbackPrompt, 2000);
+      try {
+        const jsonMatch = fallbackResponse.match(/\[[\s\S]*\]/);
+        if (jsonMatch) {
+          cards = parseCardsJSON(jsonMatch[0]);
+        }
+      } catch (e) {
+        console.error('[NoteGenerator:Stream] Fallback failed:', e);
+      }
+    }
+
+    console.log('[NoteGenerator:Stream] Generated', cards.length, 'cards');
+    yield { type: 'cards', cards };
+
+    // ============================================================
+    // Step 3: Save note and return final data
+    // ============================================================
+    const savedNote = await prisma.generatedNote.create({
+      data: {
+        categoryId,
+        categoryName: category.name,
+        markdown: fullMarkdown.trim(),
+        conversationCount: conversations.length,
+        provider: aiOptions.provider,
+        model: aiOptions.model,
+        userId,
+      },
+    });
+
+    // Format conversations for frontend
+    const formattedConversations = conversations.map(conv => ({
+      id: conv.id,
+      title: conv.title || '未命名对话',
+      messages: conv.messages.map(m => ({
+        role: m.role,
+        content: m.content,
+      })),
+    }));
+
+    yield {
+      type: 'done',
+      noteId: savedNote.id,
+      conversations: formattedConversations,
+      provider: aiOptions.provider,
+      model: aiOptions.model,
+    };
+
+  } catch (error) {
+    console.error('[NoteGenerator:Stream] Generation failed:', error);
+    yield {
+      type: 'error',
+      error: error instanceof Error ? error.message : '生成失败，请重试',
     };
   }
 }

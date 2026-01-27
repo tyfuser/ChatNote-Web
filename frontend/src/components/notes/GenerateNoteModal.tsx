@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Dialog } from '@headlessui/react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -12,12 +12,14 @@ import {
   ChevronDownIcon,
   CpuChipIcon,
   RectangleStackIcon,
+  StopIcon,
 } from '@heroicons/react/24/outline';
 import ReactMarkdown from 'react-markdown';
 import toast from 'react-hot-toast';
 import { generatedNoteApi, categoryApi, settingsApi, cardApi } from '../../services/api';
 import type { Category, GeneratedNote } from '../../types';
 import CardReviewModal from './CardReviewModal';
+import MindmapView from './MindmapView';
 
 interface AIModel {
   id: string;
@@ -69,6 +71,11 @@ export default function GenerateNoteModal({
   const [generatedNote, setGeneratedNote] = useState<GeneratedNote | null>(null);
   const [error, setError] = useState('');
   const [isLoading] = useState(false);
+  
+  // Streaming state
+  const [streamingMarkdown, setStreamingMarkdown] = useState('');
+  const [isStreaming, setIsStreaming] = useState(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
   
   // Generated cards and conversations for review
   const [generatedCards, setGeneratedCards] = useState<KnowledgeCard[]>([]);
@@ -157,6 +164,15 @@ export default function GenerateNoteModal({
     }
   };
 
+  const handleStopGeneration = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setIsStreaming(false);
+    toast('已停止生成');
+  };
+
   const handleGenerate = async () => {
     if (!selectedCategoryId) {
       toast.error('请选择一个分区');
@@ -165,42 +181,91 @@ export default function GenerateNoteModal({
 
     setState('generating');
     setError('');
+    setStreamingMarkdown('');
+    setIsStreaming(true);
 
-    try {
-      // Pass AI config if selected
-      const aiConfig = selectedProvider && selectedModel 
-        ? { provider: selectedProvider, model: selectedModel }
-        : undefined;
-      
-      const res = await generatedNoteApi.generate(selectedCategoryId, aiConfig);
-      const data = res.data.data;
-      
-      console.log('[GenerateNoteModal] API response:', {
-        hasCards: !!data.cards,
-        cardsCount: data.cards?.length || 0,
-        hasConversations: !!data.conversations,
-        conversationsCount: data.conversations?.length || 0,
-      });
-      
-      setGeneratedNote(data);
-      
-      // Check if we have cards to review
-      if (data.cards && data.cards.length > 0) {
-        console.log('[GenerateNoteModal] Opening card review modal with', data.cards.length, 'cards');
-        setGeneratedCards(data.cards);
-        setConversations(data.conversations || []);
-        setState('reviewing');
-      } else {
-        console.log('[GenerateNoteModal] No cards found, going to success');
-        // No cards, go directly to success
-        setState('success');
-        onSuccess?.();
-      }
-    } catch (err: any) {
-      const errorMsg = err.response?.data?.message || err.message || '生成失败，请重试';
-      setError(errorMsg);
-      setState('error');
-    }
+    // Pass AI config if selected
+    const aiConfig = selectedProvider && selectedModel 
+      ? { provider: selectedProvider, model: selectedModel }
+      : undefined;
+    
+    // Store final data from streaming
+    let finalMarkdown = '';
+    let finalNoteId = '';
+    let finalCards: KnowledgeCard[] = [];
+    let finalConversations: Conversation[] = [];
+    let finalProvider = '';
+    let finalModel = '';
+    
+    // Use streaming API
+    abortControllerRef.current = generatedNoteApi.generateStream(
+      selectedCategoryId,
+      {
+        onChunk: (content) => {
+          setStreamingMarkdown((prev) => prev + content);
+          finalMarkdown += content;
+        },
+        onMindmapDone: (markdown) => {
+          console.log('[GenerateNoteModal] Mindmap streaming complete, length:', markdown.length);
+          finalMarkdown = markdown;
+        },
+        onCards: (cards) => {
+          console.log('[GenerateNoteModal] Received', cards?.length || 0, 'cards');
+          if (cards) {
+            finalCards = cards;
+          }
+        },
+        onDone: (data) => {
+          console.log('[GenerateNoteModal] Generation complete:', data);
+          setIsStreaming(false);
+          abortControllerRef.current = null;
+          
+          if (data.noteId) {
+            finalNoteId = data.noteId;
+            finalProvider = data.provider || '';
+            finalModel = data.model || '';
+          }
+          if (data.conversations) {
+            finalConversations = data.conversations;
+          }
+          
+          // Create the generated note object
+          const generatedNoteData = {
+            id: finalNoteId,
+            categoryId: selectedCategoryId,
+            categoryName: selectedCategory?.name || '',
+            markdown: finalMarkdown,
+            conversationCount: finalConversations.length,
+            provider: finalProvider,
+            model: finalModel,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          } as GeneratedNote;
+          
+          setGeneratedNote(generatedNoteData);
+          
+          // Check if we have cards to review
+          if (finalCards.length > 0) {
+            console.log('[GenerateNoteModal] Opening card review with', finalCards.length, 'cards');
+            setGeneratedCards(finalCards);
+            setConversations(finalConversations);
+            setState('reviewing');
+          } else {
+            console.log('[GenerateNoteModal] No cards, going to success');
+            setState('success');
+            onSuccess?.();
+          }
+        },
+        onError: (errorMsg) => {
+          console.error('[GenerateNoteModal] Streaming error:', errorMsg);
+          setIsStreaming(false);
+          abortControllerRef.current = null;
+          setError(errorMsg);
+          setState('error');
+        },
+      },
+      aiConfig
+    );
   };
 
   const handleCardReviewComplete = async (selectedCards: KnowledgeCard[]) => {
@@ -230,6 +295,12 @@ export default function GenerateNoteModal({
   };
 
   const handleClose = () => {
+    // Stop any ongoing stream
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    
     setState('idle');
     setSelectedCategoryId(initialCategoryId || '');
     setGeneratedNote(null);
@@ -237,6 +308,8 @@ export default function GenerateNoteModal({
     setConversations([]);
     setSavedCardsCount(0);
     setError('');
+    setStreamingMarkdown('');
+    setIsStreaming(false);
     onClose();
   };
 
@@ -275,7 +348,7 @@ ${generatedNote.markdown}
         <div className="fixed inset-0 bg-black/50" aria-hidden="true" />
 
         <div className="fixed inset-0 flex items-center justify-center p-4">
-          <Dialog.Panel className="card w-full max-w-2xl max-h-[85vh] overflow-hidden flex flex-col">
+          <Dialog.Panel className={`card w-full ${state === 'generating' ? 'max-w-4xl' : 'max-w-2xl'} max-h-[85vh] overflow-hidden flex flex-col transition-all duration-300`}>
             {/* Header */}
             <div className="flex items-center justify-between p-6 border-b border-surface-200 dark:border-surface-700">
               <div className="flex items-center gap-3">
@@ -422,29 +495,68 @@ ${generatedNote.markdown}
                   </motion.div>
                 )}
 
-                {/* Generating State */}
+                {/* Generating State with Streaming Mindmap */}
                 {state === 'generating' && (
                   <motion.div
                     key="generating"
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -10 }}
-                    className="flex flex-col items-center justify-center py-12"
+                    className="flex flex-col h-full"
                   >
-                    <div className="relative">
-                      <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-primary-400 to-primary-600 flex items-center justify-center mb-6">
-                        <SparklesIcon className="w-10 h-10 text-white animate-pulse" />
+                    {/* Header with status */}
+                    <div className="flex items-center justify-between mb-4">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-400 to-primary-600 flex items-center justify-center">
+                          <SparklesIcon className="w-5 h-5 text-white animate-pulse" />
+                        </div>
+                        <div>
+                          <h3 className="font-semibold">
+                            {isStreaming ? '正在生成思维导图...' : '正在处理卡片...'}
+                          </h3>
+                          <p className="text-sm text-surface-500">
+                            AI 正在分析「{selectedCategory?.name}」分区的对话内容
+                          </p>
+                        </div>
                       </div>
-                      <div className="absolute inset-0 rounded-2xl bg-primary-500/20 animate-ping" />
+                      {isStreaming && (
+                        <button
+                          onClick={handleStopGeneration}
+                          className="btn-secondary text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20"
+                        >
+                          <StopIcon className="w-4 h-4 mr-1.5" />
+                          停止生成
+                        </button>
+                      )}
                     </div>
-                    <h3 className="text-lg font-semibold mb-2">正在生成笔记和知识卡片...</h3>
-                    <p className="text-surface-500 text-center">
-                      AI 正在分析「{selectedCategory?.name}」分区的对话内容
-                    </p>
-                    <div className="mt-4 flex items-center gap-2 text-sm text-surface-400">
-                      <ArrowPathIcon className="w-4 h-4 animate-spin" />
-                      请稍候，这可能需要一些时间
-                    </div>
+                    
+                    {/* Streaming Mindmap */}
+                    {streamingMarkdown ? (
+                      <div className="flex-1 min-h-[400px] rounded-xl overflow-hidden border border-surface-200 dark:border-surface-700">
+                        <MindmapView
+                          markdown={streamingMarkdown}
+                          title={selectedCategory?.name || '思维导图'}
+                          isStreaming={isStreaming}
+                        />
+                      </div>
+                    ) : (
+                      <div className="flex-1 flex flex-col items-center justify-center min-h-[300px]">
+                        <div className="relative mb-6">
+                          <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-primary-400 to-primary-600 flex items-center justify-center">
+                            <ArrowPathIcon className="w-8 h-8 text-white animate-spin" />
+                          </div>
+                        </div>
+                        <p className="text-surface-500">正在连接 AI 服务...</p>
+                      </div>
+                    )}
+                    
+                    {/* Progress indicator */}
+                    {!isStreaming && streamingMarkdown && (
+                      <div className="mt-4 flex items-center justify-center gap-2 text-sm text-surface-500">
+                        <ArrowPathIcon className="w-4 h-4 animate-spin" />
+                        思维导图已生成，正在生成知识卡片...
+                      </div>
+                    )}
                   </motion.div>
                 )}
 

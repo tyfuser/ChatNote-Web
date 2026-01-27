@@ -21,10 +21,11 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   Bars3Icon,
+  StopIcon,
 } from '@heroicons/react/24/outline';
 import ReactMarkdown from 'react-markdown';
 import toast from 'react-hot-toast';
-import { aiApi, categoryApi, settingsApi } from '../services/api';
+import { aiApi, categoryApi, settingsApi, ChatStreamEvent } from '../services/api';
 import type { Category, AIChatMessage } from '../types';
 import clsx from 'clsx';
 import { useNavigate } from 'react-router-dom';
@@ -52,6 +53,7 @@ const AI_PROVIDERS = [
 
 interface ChatMessage extends AIChatMessage {
   isLoading?: boolean;
+  isStreaming?: boolean;
 }
 
 const suggestions = [
@@ -78,7 +80,9 @@ export default function AIAssistant() {
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingMessages, setIsLoadingMessages] = useState(false);
+  const [isStreaming, setIsStreaming] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
   
   // Session editing state
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
@@ -301,61 +305,106 @@ export default function AIAssistant() {
     setEditingTitle('');
   };
   
+  // Stop streaming
+  const handleStopStreaming = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setIsStreaming(false);
+    setIsLoading(false);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim() || isLoading || !selectedSessionId) return;
     
+    const userMessageContent = input;
     const userMessage: ChatMessage = {
       id: `temp-${Date.now()}`,
       role: 'user',
-      content: input,
+      content: userMessageContent,
       createdAt: new Date().toISOString(),
     };
     
     setMessages(prev => [...prev, userMessage]);
     setInput('');
     setIsLoading(true);
+    setIsStreaming(true);
     
-    // Add loading indicator
-    const loadingMessage: ChatMessage = {
-      id: 'loading',
+    // Add streaming message placeholder
+    const streamingMessageId = `streaming-${Date.now()}`;
+    const streamingMessage: ChatMessage = {
+      id: streamingMessageId,
       role: 'assistant',
       content: '',
       createdAt: new Date().toISOString(),
-      isLoading: true,
+      isStreaming: true,
     };
-    setMessages(prev => [...prev, loadingMessage]);
+    setMessages(prev => [...prev, streamingMessage]);
     
-    try {
-      // Send message with AI config
-      const aiConfig = selectedProvider && selectedModel 
-        ? { provider: selectedProvider, model: selectedModel }
-        : undefined;
-      
-      const res = await aiApi.chat(selectedSessionId, input, aiConfig);
-      const { message: aiMessage, references } = res.data.data;
-      
-      // Remove loading and add actual message
-      setMessages(prev => [
-        ...prev.filter(m => m.id !== 'loading'),
-        {
-          ...aiMessage,
-          references,
+    // AI config
+    const aiConfig = selectedProvider && selectedModel 
+      ? { provider: selectedProvider, model: selectedModel }
+      : undefined;
+    
+    // Start streaming
+    abortControllerRef.current = aiApi.chatStream(
+      selectedSessionId,
+      userMessageContent,
+      {
+        onContent: (content) => {
+          // Append content to the streaming message
+          setMessages(prev => prev.map(m => 
+            m.id === streamingMessageId
+              ? { ...m, content: m.content + content }
+              : m
+          ));
         },
-      ]);
-
-      // Update session preview in the list
-      setSessions(prev => prev.map(s => 
-        s.id === selectedSessionId 
-          ? { ...s, preview: s.title || input.slice(0, 50), updatedAt: new Date().toISOString() }
-          : s
-      ));
-    } catch (error) {
-      setMessages(prev => prev.filter(m => m.id !== 'loading'));
-      toast.error('发送失败，请重试');
-    } finally {
-      setIsLoading(false);
-    }
+        onReferences: (references) => {
+          // Add references to the streaming message
+          setMessages(prev => prev.map(m => 
+            m.id === streamingMessageId
+              ? { ...m, references }
+              : m
+          ));
+        },
+        onDone: (messageId) => {
+          // Finalize the message
+          setMessages(prev => prev.map(m => 
+            m.id === streamingMessageId
+              ? { ...m, id: messageId || m.id, isStreaming: false }
+              : m
+          ));
+          setIsLoading(false);
+          setIsStreaming(false);
+          abortControllerRef.current = null;
+          
+          // Update session preview in the list
+          setSessions(prev => prev.map(s => 
+            s.id === selectedSessionId 
+              ? { ...s, preview: s.title || userMessageContent.slice(0, 50), updatedAt: new Date().toISOString() }
+              : s
+          ));
+        },
+        onError: (error) => {
+          // Handle error
+          setMessages(prev => prev.map(m => 
+            m.id === streamingMessageId
+              ? { ...m, content: m.content || error, isStreaming: false }
+              : m
+          ));
+          setIsLoading(false);
+          setIsStreaming(false);
+          abortControllerRef.current = null;
+          
+          if (error !== '请求失败') {
+            toast.error(error);
+          }
+        },
+      },
+      aiConfig
+    );
   };
 
   const handleNavigateToNote = (conversationId: string) => {
@@ -881,6 +930,15 @@ export default function AIAssistant() {
                           </div>
                           <span className="text-surface-500 text-xs">思考中...</span>
                         </div>
+                      ) : message.isStreaming && !message.content ? (
+                        <div className="flex items-center gap-2">
+                          <div className="flex gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-primary-500 animate-bounce" style={{ animationDelay: '0ms' }}></span>
+                            <span className="w-1.5 h-1.5 rounded-full bg-primary-500 animate-bounce" style={{ animationDelay: '150ms' }}></span>
+                            <span className="w-1.5 h-1.5 rounded-full bg-primary-500 animate-bounce" style={{ animationDelay: '300ms' }}></span>
+                          </div>
+                          <span className="text-surface-500 text-xs">正在生成...</span>
+                        </div>
                       ) : (
                         <>
                           <div className={clsx(
@@ -888,10 +946,14 @@ export default function AIAssistant() {
                             message.role === 'assistant' ? 'prose-chatnote' : ''
                           )}>
                             <ReactMarkdown>{message.content}</ReactMarkdown>
+                            {/* Typing cursor for streaming */}
+                            {message.isStreaming && message.content && (
+                              <span className="inline-block w-2 h-4 ml-0.5 bg-primary-500 animate-pulse" />
+                            )}
                           </div>
                           
                           {/* References with Jump Links */}
-                          {message.references && message.references.length > 0 && (
+                          {message.references && message.references.length > 0 && !message.isStreaming && (
                             <div className="mt-3 pt-3 border-t border-surface-200 dark:border-surface-600">
                               <p className="text-[10px] text-surface-500 mb-2 flex items-center gap-1">
                                 <DocumentTextIcon className="w-3 h-3" />
@@ -947,21 +1009,36 @@ export default function AIAssistant() {
                 placeholder={
                   !selectedSessionId
                     ? '请选择或创建一个对话...'
+                    : isStreaming
+                    ? '正在生成回复...'
                     : '输入你的问题，按 Enter 发送...'
                 }
                 disabled={!selectedSessionId || isLoading || isLoadingMessages}
                 className="input pr-4 py-3 bg-white dark:bg-surface-800 shadow-sm text-sm"
               />
             </div>
-            <motion.button
-              type="submit"
-              disabled={!input.trim() || !selectedSessionId || isLoading || isLoadingMessages}
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
-              className="btn-primary px-4 shadow-lg shadow-primary-500/20"
-            >
-              <PaperAirplaneIcon className="w-4 h-4" />
-            </motion.button>
+            {isStreaming ? (
+              <motion.button
+                type="button"
+                onClick={handleStopStreaming}
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+                className="px-4 py-2 rounded-lg bg-red-500 hover:bg-red-600 text-white shadow-lg shadow-red-500/20 transition-colors flex items-center gap-2"
+              >
+                <StopIcon className="w-4 h-4" />
+                <span className="text-sm">停止</span>
+              </motion.button>
+            ) : (
+              <motion.button
+                type="submit"
+                disabled={!input.trim() || !selectedSessionId || isLoading || isLoadingMessages}
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+                className="btn-primary px-4 shadow-lg shadow-primary-500/20"
+              >
+                <PaperAirplaneIcon className="w-4 h-4" />
+              </motion.button>
+            )}
           </div>
         </form>
       </motion.div>

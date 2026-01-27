@@ -3,7 +3,7 @@ import { body, query } from 'express-validator';
 import { prisma } from '../config/database.js';
 import { sendSuccess, sendError, sendPaginated } from '../utils/response.js';
 import { asyncHandler } from '../middlewares/errorHandler.js';
-import { generateAndSaveNote } from '../services/noteGeneratorService.js';
+import { generateAndSaveNote, generateNoteStream } from '../services/noteGeneratorService.js';
 
 // Validation rules
 export const createGeneratedNoteValidation = [
@@ -259,4 +259,62 @@ export const generateNote = asyncHandler(async (req: Request, res: Response) => 
     cards: result.note?.cards || [],
     conversations: result.conversations || [],
   }, 201);
+});
+
+/**
+ * Generate note for a category using AI with streaming
+ * POST /api/notes/generate/stream
+ */
+export const generateNoteStreamController = asyncHandler(async (req: Request, res: Response) => {
+  const { categoryId, provider, model } = req.body;
+  const userId = req.user!.id;
+  
+  // Check if category exists and belongs to user
+  const category = await prisma.category.findFirst({
+    where: { id: categoryId, userId },
+    include: {
+      _count: {
+        select: { conversations: true },
+      },
+    },
+  });
+  
+  if (!category) {
+    return sendError(res, '分区不存在', 404);
+  }
+  
+  if (category._count.conversations === 0) {
+    return sendError(res, '该分区内没有对话，无法生成笔记', 400);
+  }
+  
+  // Set SSE headers
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders();
+  
+  const aiConfig = (provider || model) ? { provider, model } : undefined;
+  
+  try {
+    // Stream generation events
+    for await (const event of generateNoteStream(userId, categoryId, aiConfig)) {
+      const data = JSON.stringify(event);
+      res.write(`data: ${data}\n\n`);
+      
+      // Flush to ensure immediate delivery
+      if (typeof (res as any).flush === 'function') {
+        (res as any).flush();
+      }
+    }
+  } catch (error) {
+    console.error('[NoteController] Streaming error:', error);
+    const errorEvent = {
+      type: 'error',
+      error: error instanceof Error ? error.message : '生成失败',
+    };
+    res.write(`data: ${JSON.stringify(errorEvent)}\n\n`);
+  }
+  
+  res.end();
 });

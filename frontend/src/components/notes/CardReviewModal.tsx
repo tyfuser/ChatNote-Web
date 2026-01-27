@@ -114,43 +114,60 @@ function CardContent({
 // Related Conversations Panel Component (displayed on the right side)
 function RelatedConversationsPanel({
   conversations,
-  isVisible,
 }: {
   conversations: Conversation[];
-  isVisible: boolean;
 }) {
+  if (conversations.length === 0) return null;
+  
   return (
-    <AnimatePresence>
-      {isVisible && conversations.length > 0 && (
-        <motion.div
-          initial={{ opacity: 0, x: 20 }}
-          animate={{ opacity: 1, x: 0 }}
-          exit={{ opacity: 0, x: 20 }}
-          transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-          className="w-72 h-[380px] bg-surface-800 dark:bg-surface-900 rounded-2xl shadow-2xl border border-surface-700 p-4 overflow-hidden flex flex-col"
-        >
-          <div className="flex items-center gap-2 mb-3 text-white">
-            <ChatBubbleLeftRightIcon className="w-4 h-4" />
-            <span className="text-sm font-medium">关联对话 ({conversations.length})</span>
-          </div>
-          <div className="flex-1 overflow-y-auto space-y-3">
-            {conversations.slice(0, 3).map((conv) => (
-              <div key={conv.id} className="bg-white/10 rounded-lg p-3">
-                <p className="text-xs text-white font-medium mb-2 truncate">{conv.title}</p>
-                <div className="space-y-1.5">
-                  {conv.messages.slice(0, 3).map((msg, i) => (
-                    <p key={i} className="text-[11px] text-white/80 line-clamp-2">
-                      <span className="text-white font-medium">{msg.role === 'user' ? '用户: ' : 'AI: '}</span>
-                      {msg.content}
-                    </p>
-                  ))}
+    <div className="w-72 max-h-[420px] bg-white/95 dark:bg-surface-800/95 backdrop-blur-xl rounded-xl shadow-lg border border-surface-200/50 dark:border-surface-700/50 overflow-hidden">
+      {/* Header */}
+      <div className="flex items-center gap-2 px-4 py-3 border-b border-surface-100 dark:border-surface-700/50 bg-gradient-to-r from-primary-50 to-transparent dark:from-primary-900/20">
+        <ChatBubbleLeftRightIcon className="w-4 h-4 text-primary-500" />
+        <span className="text-xs font-medium text-surface-700 dark:text-surface-200">
+          关联对话 ({conversations.length})
+        </span>
+      </div>
+      
+      {/* Conversations List */}
+      <div className="p-3 overflow-y-auto max-h-[360px] space-y-2">
+        {conversations.map((conv) => (
+          <div 
+            key={conv.id} 
+            className="rounded-lg p-3 bg-surface-50 dark:bg-surface-700/50 hover:bg-surface-100 dark:hover:bg-surface-700 transition-colors"
+          >
+            <p className="text-xs font-medium text-surface-800 dark:text-surface-100 mb-2 truncate">
+              {conv.title}
+            </p>
+            <div className="space-y-1.5 max-h-[150px] overflow-y-auto">
+              {conv.messages.slice(0, 4).map((msg, i) => (
+                <div key={i} className={`rounded p-1.5 ${
+                  msg.role === 'user' 
+                    ? 'bg-blue-50 dark:bg-blue-900/20' 
+                    : 'bg-green-50 dark:bg-green-900/20'
+                }`}>
+                  <span className={`text-[10px] font-medium ${
+                    msg.role === 'user' 
+                      ? 'text-blue-500' 
+                      : 'text-green-500'
+                  }`}>
+                    {msg.role === 'user' ? '用户' : 'AI'}
+                  </span>
+                  <p className="text-[10px] text-surface-600 dark:text-surface-300 leading-relaxed line-clamp-3">
+                    {msg.content}
+                  </p>
                 </div>
-              </div>
-            ))}
+              ))}
+              {conv.messages.length > 4 && (
+                <p className="text-[10px] text-surface-400 text-center">
+                  还有 {conv.messages.length - 4} 条消息...
+                </p>
+              )}
+            </div>
           </div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -167,9 +184,7 @@ function CardCarousel({
   onEdit: () => void;
   direction: 'forward' | 'backward';
 }) {
-  const [isHovered, setIsHovered] = useState(false);
-
-  // Get related conversations for hover display
+  // Get related conversations for current card
   const currentCard = cards[currentIndex];
   const relatedConversations = currentCard
     ? conversations.filter(c => currentCard.conversationIds.includes(c.id))
@@ -196,8 +211,8 @@ function CardCarousel({
     }
     // Side cards
     return {
-      x: offset * 200,
-      rotateY: offset * -30,
+      x: offset * 180,
+      rotateY: offset * -25,
       scale: 0.8,
       zIndex: 1,
       opacity: 0.6,
@@ -205,15 +220,13 @@ function CardCarousel({
   };
 
   return (
-    <div className="relative w-full h-full flex items-center justify-center gap-4 px-4">
+    <div className="flex items-center justify-center w-full h-full gap-6 px-4">
       {/* Card Carousel */}
       <div
-        className="relative flex items-center justify-center"
+        className="flex-1 flex items-center justify-center"
         style={{ 
           perspective: '1200px',
           perspectiveOrigin: 'center center',
-          width: '500px',
-          height: '100%',
         }}
       >
         <div 
@@ -242,8 +255,6 @@ function CardCarousel({
                   stiffness: 300,
                   damping: 30,
                 }}
-                onMouseEnter={() => isCenter && setIsHovered(true)}
-                onMouseLeave={() => isCenter && setIsHovered(false)}
                 style={{
                   position: 'absolute',
                   left: '50%',
@@ -274,22 +285,31 @@ function CardCarousel({
         </div>
       </div>
 
-      {/* Related Conversations Panel - displayed on the right */}
-      <RelatedConversationsPanel
-        conversations={relatedConversations}
-        isVisible={isHovered && relatedConversations.length > 0}
-      />
+      {/* Related Conversations Panel - always visible on the right when there are conversations */}
+      {relatedConversations.length > 0 && (
+        <motion.div
+          initial={{ opacity: 0, x: 20 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={{ opacity: 0, x: 20 }}
+          transition={{ type: 'spring', stiffness: 300, damping: 30 }}
+          className="flex-shrink-0"
+        >
+          <RelatedConversationsPanel conversations={relatedConversations} />
+        </motion.div>
+      )}
     </div>
   );
 }
 
-// Edit Card Modal
+// Edit Card Modal with left-right layout
 function EditCardModal({
   card,
+  relatedConversations,
   onSave,
   onClose,
 }: {
   card: KnowledgeCard;
+  relatedConversations: Conversation[];
   onSave: (card: KnowledgeCard) => void;
   onClose: () => void;
 }) {
@@ -315,62 +335,119 @@ function EditCardModal({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-[60] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={onClose}
     >
       <motion.div
-        initial={{ scale: 0.9, opacity: 0 }}
-        animate={{ scale: 1, opacity: 1 }}
-        exit={{ scale: 0.9, opacity: 0 }}
-        className="bg-white dark:bg-surface-800 rounded-2xl shadow-2xl w-full max-w-md p-5"
+        initial={{ scale: 0.95, opacity: 0, y: 10 }}
+        animate={{ scale: 1, opacity: 1, y: 0 }}
+        exit={{ scale: 0.95, opacity: 0, y: 10 }}
+        transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+        className="bg-white dark:bg-surface-800 rounded-2xl shadow-2xl w-full max-w-4xl overflow-hidden flex"
         onClick={(e) => e.stopPropagation()}
       >
-        <h3 className="text-base font-bold mb-4 flex items-center gap-2">
-          <PencilIcon className="w-4 h-4 text-primary-500" />
-          编辑卡片
-        </h3>
-        
-        <div className="space-y-3">
-          <div>
-            <label className="block text-xs font-medium mb-1">标题</label>
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className="input text-sm"
-              placeholder="卡片标题"
-            />
+        {/* Left Side - Edit Form */}
+        <div className="flex-1 p-6 border-r border-surface-200 dark:border-surface-700">
+          <h3 className="text-base font-bold mb-5 flex items-center gap-2">
+            <PencilIcon className="w-4 h-4 text-primary-500" />
+            编辑卡片
+          </h3>
+          
+          <div className="space-y-4">
+            <div>
+              <label className="block text-xs font-medium mb-1.5 text-surface-600 dark:text-surface-400">标题</label>
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                className="input text-sm"
+                placeholder="卡片标题"
+              />
+            </div>
+            
+            <div>
+              <label className="block text-xs font-medium mb-1.5 text-surface-600 dark:text-surface-400">内容</label>
+              <textarea
+                value={content}
+                onChange={(e) => setContent(e.target.value)}
+                className="input min-h-[200px] resize-none text-sm leading-relaxed"
+                placeholder="卡片内容"
+              />
+            </div>
+            
+            <div>
+              <label className="block text-xs font-medium mb-1.5 text-surface-600 dark:text-surface-400">标签（用逗号分隔）</label>
+              <input
+                type="text"
+                value={tagsText}
+                onChange={(e) => setTagsText(e.target.value)}
+                className="input text-sm"
+                placeholder="标签1, 标签2"
+              />
+            </div>
           </div>
           
-          <div>
-            <label className="block text-xs font-medium mb-1">内容</label>
-            <textarea
-              value={content}
-              onChange={(e) => setContent(e.target.value)}
-              className="input min-h-[120px] resize-none text-sm"
-              placeholder="卡片内容"
-            />
-          </div>
-          
-          <div>
-            <label className="block text-xs font-medium mb-1">标签（用逗号分隔）</label>
-            <input
-              type="text"
-              value={tagsText}
-              onChange={(e) => setTagsText(e.target.value)}
-              className="input text-sm"
-              placeholder="标签1, 标签2"
-            />
+          <div className="flex justify-end gap-2 mt-6">
+            <button onClick={onClose} className="btn-secondary text-sm py-2 px-4">
+              取消
+            </button>
+            <button onClick={handleSave} className="btn-primary text-sm py-2 px-4">
+              保存
+            </button>
           </div>
         </div>
-        
-        <div className="flex justify-end gap-2 mt-4">
-          <button onClick={onClose} className="btn-secondary text-sm py-2 px-4">
-            取消
-          </button>
-          <button onClick={handleSave} className="btn-primary text-sm py-2 px-4">
-            保存
-          </button>
+
+        {/* Right Side - Related Conversations */}
+        <div className="w-96 bg-surface-50 dark:bg-surface-900 p-5 flex flex-col max-h-[520px]">
+          <div className="flex items-center gap-2 mb-4">
+            <ChatBubbleLeftRightIcon className="w-4 h-4 text-primary-500" />
+            <h4 className="text-sm font-medium text-surface-700 dark:text-surface-200">
+              关联对话 ({relatedConversations.length})
+            </h4>
+          </div>
+          
+          {relatedConversations.length > 0 ? (
+            <div className="flex-1 overflow-y-auto space-y-3 pr-1">
+              {relatedConversations.map((conv) => (
+                <div 
+                  key={conv.id} 
+                  className="rounded-xl p-4 bg-white dark:bg-surface-800 shadow-sm border border-surface-100 dark:border-surface-700"
+                >
+                  <p className="text-xs font-semibold text-surface-800 dark:text-surface-100 mb-3 pb-2 border-b border-surface-100 dark:border-surface-700">
+                    {conv.title}
+                  </p>
+                  <div className="space-y-2.5 max-h-[300px] overflow-y-auto">
+                    {conv.messages.map((msg, i) => (
+                      <div key={i} className={`rounded-lg p-2.5 ${
+                        msg.role === 'user' 
+                          ? 'bg-blue-50 dark:bg-blue-900/20' 
+                          : 'bg-green-50 dark:bg-green-900/20'
+                      }`}>
+                        <div className="flex items-center gap-1.5 mb-1">
+                          <span className={`text-[10px] font-semibold ${
+                            msg.role === 'user' 
+                              ? 'text-blue-600 dark:text-blue-400' 
+                              : 'text-green-600 dark:text-green-400'
+                          }`}>
+                            {msg.role === 'user' ? '用户' : 'AI'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-surface-700 dark:text-surface-300 leading-relaxed whitespace-pre-wrap break-words">
+                          {msg.content}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="flex-1 flex items-center justify-center">
+              <p className="text-xs text-surface-400 dark:text-surface-500">
+                暂无关联对话
+              </p>
+            </div>
+          )}
         </div>
       </motion.div>
     </motion.div>
@@ -574,7 +651,7 @@ export default function CardReviewModal({
         animate={{ scale: 1, opacity: 1, y: 0 }}
         exit={{ scale: 0.9, opacity: 0, y: 20 }}
         transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-        className="bg-surface-50 dark:bg-surface-900 rounded-2xl shadow-2xl w-full max-w-4xl overflow-hidden"
+        className="bg-surface-50 dark:bg-surface-900 rounded-2xl shadow-2xl w-full max-w-5xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Compact Header */}
@@ -738,6 +815,7 @@ export default function CardReviewModal({
         {editingCard && (
           <EditCardModal
             card={editingCard}
+            relatedConversations={conversations.filter(c => editingCard.conversationIds.includes(c.id))}
             onSave={handleEditSave}
             onClose={() => setEditingCard(null)}
           />

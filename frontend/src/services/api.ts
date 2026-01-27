@@ -198,6 +198,19 @@ export const shareApi = {
 // AI API
 // ============================================================
 
+// SSE event types for streaming chat
+export interface ChatStreamEvent {
+  type: 'content' | 'references' | 'done' | 'error';
+  content?: string;
+  references?: Array<{
+    conversationId: string;
+    conversationTitle: string;
+    snippet: string;
+  }>;
+  messageId?: string;
+  error?: string;
+}
+
 export const aiApi = {
   getSessions: () => api.get('/ai/sessions'),
   
@@ -214,6 +227,101 @@ export const aiApi = {
   
   chat: (sessionId: string, message: string, aiConfig?: { provider?: string; model?: string }) =>
     api.post(`/ai/sessions/${sessionId}/chat`, { message, categoryIds: [], ...aiConfig }),
+  
+  /**
+   * Streaming chat using Server-Sent Events (SSE)
+   * Returns an AbortController to allow canceling the stream
+   */
+  chatStream: (
+    sessionId: string,
+    message: string,
+    callbacks: {
+      onContent: (content: string) => void;
+      onReferences?: (references: ChatStreamEvent['references']) => void;
+      onDone: (messageId?: string) => void;
+      onError: (error: string) => void;
+    },
+    aiConfig?: { provider?: string; model?: string }
+  ): AbortController => {
+    const abortController = new AbortController();
+    const token = localStorage.getItem('token');
+    
+    fetch(`${API_BASE_URL}/ai/sessions/${sessionId}/chat/stream`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': token ? `Bearer ${token}` : '',
+      },
+      body: JSON.stringify({ message, categoryIds: [], ...aiConfig }),
+      signal: abortController.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok) {
+          const errorData = await response.json().catch(() => ({}));
+          throw new Error(errorData.error || `HTTP error: ${response.status}`);
+        }
+        
+        if (!response.body) {
+          throw new Error('Response body is null');
+        }
+        
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+          
+          for (const line of lines) {
+            const trimmedLine = line.trim();
+            if (!trimmedLine || !trimmedLine.startsWith('data: ')) continue;
+            
+            const data = trimmedLine.slice(6);
+            if (data === '[DONE]') continue;
+            
+            try {
+              const event = JSON.parse(data) as ChatStreamEvent;
+              
+              switch (event.type) {
+                case 'content':
+                  if (event.content) {
+                    callbacks.onContent(event.content);
+                  }
+                  break;
+                case 'references':
+                  if (callbacks.onReferences && event.references) {
+                    callbacks.onReferences(event.references);
+                  }
+                  break;
+                case 'done':
+                  callbacks.onDone(event.messageId);
+                  break;
+                case 'error':
+                  callbacks.onError(event.error || '未知错误');
+                  break;
+              }
+            } catch {
+              // Skip invalid JSON
+            }
+          }
+        }
+      })
+      .catch((error) => {
+        if (error.name === 'AbortError') {
+          // User cancelled, don't treat as error
+          callbacks.onDone();
+        } else {
+          callbacks.onError(error.message || '请求失败');
+        }
+      });
+    
+    return abortController;
+  },
   
   deleteSession: (id: string) => api.delete(`/ai/sessions/${id}`),
   
@@ -252,6 +360,28 @@ export const settingsApi = {
 // Generated Notes API
 // ============================================================
 
+// SSE event types for streaming note generation
+export interface NoteStreamEvent {
+  type: 'chunk' | 'mindmap_done' | 'cards' | 'done' | 'error';
+  content?: string;         // For 'chunk' events
+  markdown?: string;        // For 'mindmap_done' event (full markdown)
+  cards?: Array<{           // For 'cards' event
+    title: string;
+    content: string;
+    tags: string[];
+    conversationIds: string[];
+  }>;
+  conversations?: Array<{   // For 'done' event
+    id: string;
+    title: string;
+    messages: Array<{ role: string; content: string; }>;
+  }>;
+  noteId?: string;          // For 'done' event (saved note ID)
+  error?: string;           // For 'error' event
+  provider?: string;        // For 'done' event
+  model?: string;           // For 'done' event
+}
+
 export const generatedNoteApi = {
   getAll: (params?: { page?: number; limit?: number; categoryId?: string }) =>
     api.get('/notes/generated', { params }),
@@ -273,6 +403,111 @@ export const generatedNoteApi = {
   
   generate: (categoryId: string, aiConfig?: { provider?: string; model?: string }) =>
     api.post('/notes/generate', { categoryId, ...aiConfig }),
+  
+  /**
+   * Streaming note generation using Server-Sent Events (SSE)
+   * Returns an AbortController to allow canceling the stream
+   */
+  generateStream: (
+    categoryId: string,
+    callbacks: {
+      onChunk: (content: string) => void;
+      onMindmapDone?: (markdown: string) => void;
+      onCards?: (cards: NoteStreamEvent['cards']) => void;
+      onDone: (data: { noteId?: string; conversations?: NoteStreamEvent['conversations']; provider?: string; model?: string }) => void;
+      onError: (error: string) => void;
+    },
+    aiConfig?: { provider?: string; model?: string }
+  ): AbortController => {
+    const abortController = new AbortController();
+    const token = localStorage.getItem('token');
+    
+    fetch(`${API_BASE_URL}/notes/generate/stream`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': token ? `Bearer ${token}` : '',
+      },
+      body: JSON.stringify({ categoryId, ...aiConfig }),
+      signal: abortController.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok) {
+          const errorData = await response.json().catch(() => ({}));
+          throw new Error(errorData.error || `HTTP error: ${response.status}`);
+        }
+        
+        if (!response.body) {
+          throw new Error('Response body is null');
+        }
+        
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+          
+          for (const line of lines) {
+            const trimmedLine = line.trim();
+            if (!trimmedLine || !trimmedLine.startsWith('data: ')) continue;
+            
+            const data = trimmedLine.slice(6);
+            if (data === '[DONE]') continue;
+            
+            try {
+              const event = JSON.parse(data) as NoteStreamEvent;
+              
+              switch (event.type) {
+                case 'chunk':
+                  if (event.content) {
+                    callbacks.onChunk(event.content);
+                  }
+                  break;
+                case 'mindmap_done':
+                  if (callbacks.onMindmapDone && event.markdown) {
+                    callbacks.onMindmapDone(event.markdown);
+                  }
+                  break;
+                case 'cards':
+                  if (callbacks.onCards && event.cards) {
+                    callbacks.onCards(event.cards);
+                  }
+                  break;
+                case 'done':
+                  callbacks.onDone({
+                    noteId: event.noteId,
+                    conversations: event.conversations,
+                    provider: event.provider,
+                    model: event.model,
+                  });
+                  break;
+                case 'error':
+                  callbacks.onError(event.error || '未知错误');
+                  break;
+              }
+            } catch {
+              // Skip invalid JSON
+            }
+          }
+        }
+      })
+      .catch((error) => {
+        if (error.name === 'AbortError') {
+          // User cancelled
+          callbacks.onDone({});
+        } else {
+          callbacks.onError(error.message || '请求失败');
+        }
+      });
+    
+    return abortController;
+  },
   
   update: (id: string, data: { markdown?: string; categoryName?: string }) =>
     api.put(`/notes/generated/${id}`, data),

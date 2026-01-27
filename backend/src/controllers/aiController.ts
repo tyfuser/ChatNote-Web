@@ -3,7 +3,7 @@ import { body } from 'express-validator';
 import { prisma } from '../config/database.js';
 import { sendSuccess, sendError } from '../utils/response.js';
 import { asyncHandler } from '../middlewares/errorHandler.js';
-import { callAIWithHistory, callAI, getAIOptions } from '../services/aiProviderService.js';
+import { callAIWithHistory, callAIWithHistoryStream, callAI, getAIOptions } from '../services/aiProviderService.js';
 
 // Validation rules
 export const chatValidation = [
@@ -442,6 +442,153 @@ ${context || '暂无相关笔记'}`;
       snippet: r.snippet.slice(0, 200) + (r.snippet.length > 200 ? '...' : ''),
     })),
   });
+});
+
+/**
+ * Chat with AI assistant using streaming (SSE)
+ * POST /api/ai/sessions/:id/chat/stream
+ */
+export const chatStream = asyncHandler(async (req: Request, res: Response) => {
+  const { id } = req.params;
+  const { message, provider, model } = req.body;
+  
+  // Get session
+  const session = await prisma.aIChatSession.findFirst({
+    where: {
+      id,
+      userId: req.user!.id,
+    },
+    include: {
+      messages: {
+        orderBy: { createdAt: 'asc' },
+        take: 10, // Last 10 messages for context
+      },
+    },
+  });
+  
+  if (!session) {
+    res.status(404).json({ success: false, error: '会话不存在' });
+    return;
+  }
+  
+  // Set SSE headers
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no'); // Disable nginx buffering
+  res.flushHeaders();
+  
+  // Search relevant content from user's notes
+  const references = await searchRelevantContent(
+    req.user!.id,
+    session.categoryIds,
+    message
+  );
+  
+  // Save user message
+  await prisma.aIChatMessage.create({
+    data: {
+      sessionId: id,
+      role: 'user',
+      content: message,
+    },
+  });
+  
+  // Build context from references
+  const contextParts = references.map((ref, i) => 
+    `[来源${i + 1}: ${ref.conversationTitle}]\n${ref.snippet}`
+  );
+  const context = contextParts.join('\n\n---\n\n');
+  
+  // Build conversation history
+  const history = session.messages.map(m => ({
+    role: m.role as 'user' | 'assistant',
+    content: m.content,
+  }));
+  
+  // Build system prompt
+  const systemPrompt = `你是一个智能知识助手，帮助用户基于他们的笔记回答问题。
+
+规则：
+1. 只根据提供的笔记内容回答问题
+2. 如果笔记中没有相关信息，诚实地说明
+3. 回答时要标注引用来源，使用格式 [来源N]
+4. 保持回答简洁准确
+
+用户的相关笔记内容：
+${context || '暂无相关笔记'}`;
+
+  let fullResponse = '';
+  
+  try {
+    // Get AI options (user settings or system fallback)
+    const aiOptions = await getAIOptions(req.user!.id, { provider, model });
+    
+    // Send references first
+    res.write(`data: ${JSON.stringify({ 
+      type: 'references', 
+      references: references.map(r => ({
+        conversationId: r.conversationId,
+        conversationTitle: r.conversationTitle,
+        snippet: r.snippet.slice(0, 200) + (r.snippet.length > 200 ? '...' : ''),
+      }))
+    })}\n\n`);
+    
+    // Stream AI response
+    for await (const chunk of callAIWithHistoryStream(
+      aiOptions,
+      systemPrompt,
+      history,
+      message,
+      1000
+    )) {
+      fullResponse += chunk;
+      res.write(`data: ${JSON.stringify({ type: 'content', content: chunk })}\n\n`);
+    }
+    
+    // Save complete AI response
+    const aiMessage = await prisma.aIChatMessage.create({
+      data: {
+        sessionId: id,
+        role: 'assistant',
+        content: fullResponse,
+        references: references.map(r => ({
+          conversationId: r.conversationId,
+          conversationTitle: r.conversationTitle,
+          snippet: r.snippet,
+        })),
+      },
+    });
+    
+    // Update session timestamp
+    await prisma.aIChatSession.update({
+      where: { id },
+      data: { updatedAt: new Date() },
+    });
+    
+    // Send completion event with message ID
+    res.write(`data: ${JSON.stringify({ type: 'done', messageId: aiMessage.id })}\n\n`);
+    
+  } catch (error) {
+    console.error('AI API streaming error:', error);
+    const errorMessage = error instanceof Error 
+      ? `抱歉，AI 服务出错：${error.message}`
+      : '抱歉，AI服务暂时不可用，请稍后再试。';
+    
+    res.write(`data: ${JSON.stringify({ type: 'error', error: errorMessage })}\n\n`);
+    
+    // Save error response
+    await prisma.aIChatMessage.create({
+      data: {
+        sessionId: id,
+        role: 'assistant',
+        content: errorMessage,
+        references: [],
+      },
+    });
+  }
+  
+  res.end();
 });
 
 /**

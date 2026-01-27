@@ -320,6 +320,199 @@ async function callGemini(
   return data.candidates?.[0]?.content?.parts?.[0]?.text || '';
 }
 
+/**
+ * Call Google Gemini API with streaming (single turn)
+ * Returns an async generator that yields content chunks
+ */
+async function* callGeminiStream(
+  options: AICallOptions,
+  systemPrompt: string,
+  userPrompt: string,
+  maxTokens: number = 4000
+): AsyncGenerator<string, void, unknown> {
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${options.model}:streamGenerateContent?alt=sse&key=${options.apiKey}`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { text: `${systemPrompt}\n\n${userPrompt}` }
+            ]
+          }
+        ],
+        generationConfig: {
+          temperature: 0.7,
+          maxOutputTokens: maxTokens,
+        },
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({})) as { error?: { message?: string } };
+    throw new Error(error.error?.message || `Gemini API error: ${response.status}`);
+  }
+
+  if (!response.body) {
+    throw new Error('Response body is null');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmedLine = line.trim();
+        if (!trimmedLine || !trimmedLine.startsWith('data: ')) continue;
+        
+        const data = trimmedLine.slice(6);
+        if (data === '[DONE]') continue;
+
+        try {
+          const parsed = JSON.parse(data) as {
+            candidates?: Array<{
+              content?: {
+                parts?: Array<{ text?: string }>;
+              };
+            }>;
+          };
+          const text = parsed.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (text) {
+            yield text;
+          }
+        } catch {
+          // Skip invalid JSON
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+/**
+ * Call Google Gemini API with streaming and conversation history
+ * Returns an async generator that yields content chunks
+ */
+async function* callGeminiWithHistoryStream(
+  options: AICallOptions,
+  systemPrompt: string,
+  history: Array<{ role: 'user' | 'assistant'; content: string }>,
+  userMessage: string,
+  maxTokens: number = 1000
+): AsyncGenerator<string, void, unknown> {
+  // Build contents array with history
+  // Gemini uses 'user' and 'model' roles
+  const contents: Array<{ role: string; parts: Array<{ text: string }> }> = [];
+  
+  // Add system prompt as first user message if provided
+  if (systemPrompt) {
+    contents.push({
+      role: 'user',
+      parts: [{ text: `System instructions: ${systemPrompt}` }]
+    });
+    contents.push({
+      role: 'model',
+      parts: [{ text: 'Understood. I will follow these instructions.' }]
+    });
+  }
+  
+  // Add conversation history
+  for (const msg of history) {
+    contents.push({
+      role: msg.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: msg.content }]
+    });
+  }
+  
+  // Add current user message
+  contents.push({
+    role: 'user',
+    parts: [{ text: userMessage }]
+  });
+
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${options.model}:streamGenerateContent?alt=sse&key=${options.apiKey}`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        contents,
+        generationConfig: {
+          temperature: 0.7,
+          maxOutputTokens: maxTokens,
+        },
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({})) as { error?: { message?: string } };
+    throw new Error(error.error?.message || `Gemini API error: ${response.status}`);
+  }
+
+  if (!response.body) {
+    throw new Error('Response body is null');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmedLine = line.trim();
+        if (!trimmedLine || !trimmedLine.startsWith('data: ')) continue;
+        
+        const data = trimmedLine.slice(6);
+        if (data === '[DONE]') continue;
+
+        try {
+          const parsed = JSON.parse(data) as {
+            candidates?: Array<{
+              content?: {
+                parts?: Array<{ text?: string }>;
+              };
+            }>;
+          };
+          const text = parsed.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (text) {
+            yield text;
+          }
+        } catch {
+          // Skip invalid JSON
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 // ============================================================
 // Main API
 // ============================================================
@@ -434,6 +627,426 @@ export async function callAIWithHistory(
 
   // Fallback to OpenAI-compatible
   return callAIWithHistory(
+    { ...options, provider: 'openai' },
+    systemPrompt,
+    history,
+    userMessage,
+    maxTokens
+  );
+}
+
+// ============================================================
+// Streaming API
+// ============================================================
+
+/**
+ * Call OpenAI-compatible API with streaming (single turn, no history)
+ * Returns an async generator that yields content chunks
+ */
+async function* callOpenAICompatibleStream(
+  options: AICallOptions,
+  systemPrompt: string,
+  userPrompt: string,
+  maxTokens: number = 4000
+): AsyncGenerator<string, void, unknown> {
+  const baseUrl = options.baseUrl || PROVIDER_BASE_URLS[options.provider] || PROVIDER_BASE_URLS.openai;
+  
+  const modelLimit = getModelMaxOutputTokens(options.provider, options.model);
+  const effectiveMaxTokens = Math.min(maxTokens, modelLimit);
+
+  const response = await fetch(`${baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${options.apiKey}`,
+    },
+    body: JSON.stringify({
+      model: options.model,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      max_tokens: effectiveMaxTokens,
+      temperature: 0.7,
+      stream: true,
+    }),
+  });
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({})) as { error?: { message?: string } };
+    throw new Error(error.error?.message || `API error: ${response.status}`);
+  }
+
+  if (!response.body) {
+    throw new Error('Response body is null');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmedLine = line.trim();
+        if (!trimmedLine || !trimmedLine.startsWith('data: ')) continue;
+        
+        const data = trimmedLine.slice(6);
+        if (data === '[DONE]') continue;
+
+        try {
+          const parsed = JSON.parse(data) as {
+            choices?: Array<{
+              delta?: { content?: string };
+            }>;
+          };
+          const content = parsed.choices?.[0]?.delta?.content;
+          if (content) {
+            yield content;
+          }
+        } catch {
+          // Skip invalid JSON
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+/**
+ * Call Anthropic Claude API with streaming (single turn)
+ */
+async function* callAnthropicStream(
+  options: AICallOptions,
+  systemPrompt: string,
+  userPrompt: string,
+  maxTokens: number = 4000
+): AsyncGenerator<string, void, unknown> {
+  const response = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': options.apiKey,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify({
+      model: options.model,
+      max_tokens: maxTokens,
+      system: systemPrompt,
+      messages: [
+        { role: 'user', content: userPrompt },
+      ],
+      stream: true,
+    }),
+  });
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({})) as { error?: { message?: string } };
+    throw new Error(error.error?.message || `Anthropic API error: ${response.status}`);
+  }
+
+  if (!response.body) {
+    throw new Error('Response body is null');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmedLine = line.trim();
+        if (!trimmedLine || !trimmedLine.startsWith('data: ')) continue;
+        
+        const data = trimmedLine.slice(6);
+        if (data === '[DONE]') continue;
+
+        try {
+          const parsed = JSON.parse(data) as {
+            type?: string;
+            delta?: { text?: string };
+          };
+          if (parsed.type === 'content_block_delta' && parsed.delta?.text) {
+            yield parsed.delta.text;
+          }
+        } catch {
+          // Skip invalid JSON
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+/**
+ * Call AI with streaming (single turn, no history)
+ * Returns an async generator that yields content chunks
+ */
+export async function* callAIStream(
+  options: AICallOptions,
+  systemPrompt: string,
+  userPrompt: string,
+  maxTokens: number = 4000
+): AsyncGenerator<string, void, unknown> {
+  const { provider } = options;
+
+  if (!options.apiKey) {
+    throw new Error('API Key 未配置');
+  }
+
+  if (!options.model) {
+    throw new Error('模型未指定');
+  }
+
+  // For OpenAI-compatible APIs
+  if (provider === 'openai' || provider === 'deepseek' || provider === 'qwen' || provider === 'zhipu' || provider === 'custom') {
+    yield* callOpenAICompatibleStream(options, systemPrompt, userPrompt, maxTokens);
+    return;
+  }
+
+  // For Anthropic
+  if (provider === 'anthropic') {
+    yield* callAnthropicStream(options, systemPrompt, userPrompt, maxTokens);
+    return;
+  }
+
+  // For Google Gemini - use streaming API
+  if (provider === 'google') {
+    yield* callGeminiStream(options, systemPrompt, userPrompt, maxTokens);
+    return;
+  }
+
+  // Fallback to OpenAI-compatible streaming
+  yield* callOpenAICompatibleStream(
+    { ...options, provider: 'openai' },
+    systemPrompt,
+    userPrompt,
+    maxTokens
+  );
+}
+
+/**
+ * Call OpenAI-compatible API with streaming (for chat)
+ * Returns an async generator that yields content chunks
+ */
+export async function* callOpenAICompatibleWithHistoryStream(
+  options: AICallOptions,
+  systemPrompt: string,
+  history: Array<{ role: 'user' | 'assistant'; content: string }>,
+  userMessage: string,
+  maxTokens: number = 1000
+): AsyncGenerator<string, void, unknown> {
+  const baseUrl = options.baseUrl || PROVIDER_BASE_URLS[options.provider] || PROVIDER_BASE_URLS.openai;
+  
+  const modelLimit = getModelMaxOutputTokens(options.provider, options.model);
+  const effectiveMaxTokens = Math.min(maxTokens, modelLimit);
+
+  const messages = [
+    { role: 'system', content: systemPrompt },
+    ...history,
+    { role: 'user', content: userMessage },
+  ];
+
+  const response = await fetch(`${baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${options.apiKey}`,
+    },
+    body: JSON.stringify({
+      model: options.model,
+      messages,
+      max_tokens: effectiveMaxTokens,
+      temperature: 0.7,
+      stream: true,
+    }),
+  });
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({})) as { error?: { message?: string } };
+    throw new Error(error.error?.message || `API error: ${response.status}`);
+  }
+
+  if (!response.body) {
+    throw new Error('Response body is null');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmedLine = line.trim();
+        if (!trimmedLine || !trimmedLine.startsWith('data: ')) continue;
+        
+        const data = trimmedLine.slice(6);
+        if (data === '[DONE]') continue;
+
+        try {
+          const parsed = JSON.parse(data) as {
+            choices?: Array<{
+              delta?: { content?: string };
+            }>;
+          };
+          const content = parsed.choices?.[0]?.delta?.content;
+          if (content) {
+            yield content;
+          }
+        } catch {
+          // Skip invalid JSON
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+/**
+ * Call Anthropic Claude API with streaming
+ */
+export async function* callAnthropicWithHistoryStream(
+  options: AICallOptions,
+  systemPrompt: string,
+  history: Array<{ role: 'user' | 'assistant'; content: string }>,
+  userMessage: string,
+  maxTokens: number = 1000
+): AsyncGenerator<string, void, unknown> {
+  const messages = [
+    ...history,
+    { role: 'user' as const, content: userMessage },
+  ];
+
+  const response = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': options.apiKey,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify({
+      model: options.model,
+      max_tokens: maxTokens,
+      system: systemPrompt,
+      messages,
+      stream: true,
+    }),
+  });
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({})) as { error?: { message?: string } };
+    throw new Error(error.error?.message || `Anthropic API error: ${response.status}`);
+  }
+
+  if (!response.body) {
+    throw new Error('Response body is null');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmedLine = line.trim();
+        if (!trimmedLine || !trimmedLine.startsWith('data: ')) continue;
+        
+        const data = trimmedLine.slice(6);
+        if (data === '[DONE]') continue;
+
+        try {
+          const parsed = JSON.parse(data) as {
+            type?: string;
+            delta?: { text?: string };
+          };
+          if (parsed.type === 'content_block_delta' && parsed.delta?.text) {
+            yield parsed.delta.text;
+          }
+        } catch {
+          // Skip invalid JSON
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+/**
+ * Call AI with conversation history using streaming
+ * Returns an async generator that yields content chunks
+ */
+export async function* callAIWithHistoryStream(
+  options: AICallOptions,
+  systemPrompt: string,
+  history: Array<{ role: 'user' | 'assistant'; content: string }>,
+  userMessage: string,
+  maxTokens: number = 1000
+): AsyncGenerator<string, void, unknown> {
+  const { provider } = options;
+
+  if (!options.apiKey) {
+    throw new Error('API Key 未配置');
+  }
+
+  if (!options.model) {
+    throw new Error('模型未指定');
+  }
+
+  // For OpenAI-compatible APIs
+  if (provider === 'openai' || provider === 'deepseek' || provider === 'qwen' || provider === 'zhipu' || provider === 'custom') {
+    yield* callOpenAICompatibleWithHistoryStream(options, systemPrompt, history, userMessage, maxTokens);
+    return;
+  }
+
+  // For Anthropic
+  if (provider === 'anthropic') {
+    yield* callAnthropicWithHistoryStream(options, systemPrompt, history, userMessage, maxTokens);
+    return;
+  }
+
+  // For Google Gemini - use streaming API
+  if (provider === 'google') {
+    yield* callGeminiWithHistoryStream(options, systemPrompt, history, userMessage, maxTokens);
+    return;
+  }
+
+  // Fallback to OpenAI-compatible streaming
+  yield* callOpenAICompatibleWithHistoryStream(
     { ...options, provider: 'openai' },
     systemPrompt,
     history,

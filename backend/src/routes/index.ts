@@ -261,6 +261,13 @@ router.post(
   aiController.chat
 );
 
+router.post(
+  '/ai/sessions/:id/chat/stream',
+  authenticate,
+  validate(aiController.chatValidation),
+  aiController.chatStream
+);
+
 router.post('/ai/sessions/:id/clear', authenticate, aiController.clearSession);
 
 router.patch('/ai/sessions/:id', authenticate, aiController.updateSession);
@@ -317,6 +324,13 @@ router.post(
   authenticate,
   validate(noteController.generateNoteValidation),
   noteController.generateNote
+);
+
+router.post(
+  '/notes/generate/stream',
+  authenticate,
+  validate(noteController.generateNoteValidation),
+  noteController.generateNoteStreamController
 );
 
 router.put('/notes/generated/:id', authenticate, noteController.updateGeneratedNote);
