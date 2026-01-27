@@ -25,7 +25,7 @@ import {
 } from '@heroicons/react/24/outline';
 import ReactMarkdown from 'react-markdown';
 import toast from 'react-hot-toast';
-import { aiApi, categoryApi, settingsApi, ChatStreamEvent } from '../services/api';
+import { aiApi, categoryApi, settingsApi } from '../services/api';
 import type { Category, AIChatMessage } from '../types';
 import clsx from 'clsx';
 import { useNavigate } from 'react-router-dom';
