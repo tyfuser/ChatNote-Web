@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
   MagnifyingGlassIcon,
@@ -12,6 +12,8 @@ import {
   InboxIcon,
   AdjustmentsHorizontalIcon,
   ListBulletIcon,
+  DocumentTextIcon,
+  ClockIcon,
 } from '@heroicons/react/24/outline';
 import toast from 'react-hot-toast';
 import { conversationApi, categoryApi } from '../services/api';
@@ -19,6 +21,8 @@ import type { Conversation, Category } from '../types';
 import CategoryModal from '../components/notes/CategoryModal';
 import CategoryDetailModal from '../components/notes/CategoryDetailModal';
 import ConversationEditor from '../components/notes/ConversationEditor';
+import DocumentUploadModal from '../components/notes/DocumentUploadModal';
+import DocumentTaskList, { useActiveTaskCount } from '../components/notes/DocumentTaskList';
 
 const platforms = [
   { id: 'all', name: '全部平台' },
@@ -26,10 +30,12 @@ const platforms = [
   { id: 'chatgpt', name: 'ChatGPT' },
   { id: 'gemini', name: 'Gemini' },
   { id: 'claude', name: 'Claude' },
+  { id: 'document', name: '文档解析' },
   { id: 'other', name: '其他' },
 ];
 
 export default function Notes() {
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -44,6 +50,9 @@ export default function Notes() {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [isEditMode, setIsEditMode] = useState(false);
+  const [showDocumentModal, setShowDocumentModal] = useState(false);
+  const [showTaskList, setShowTaskList] = useState(false);
+  const activeTaskCount = useActiveTaskCount();
   
   const fetchData = async () => {
     setIsLoading(true);
@@ -110,6 +119,7 @@ export default function Notes() {
     chatgpt: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300',
     gemini: 'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300',
     claude: 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300',
+    document: 'bg-cyan-100 text-cyan-700 dark:bg-cyan-900/30 dark:text-cyan-300',
     other: 'bg-surface-100 text-surface-700 dark:bg-surface-700 dark:text-surface-300',
   };
   
@@ -126,6 +136,25 @@ export default function Notes() {
           <button onClick={handleSync} className="btn-secondary">
             <ArrowPathIcon className="w-5 h-5 mr-2" />
             同步
+          </button>
+          <button 
+            onClick={() => setShowDocumentModal(true)}
+            className="btn-secondary"
+          >
+            <DocumentTextIcon className="w-5 h-5 mr-2" />
+            文档解析
+          </button>
+          <button 
+            onClick={() => setShowTaskList(true)}
+            className="btn-secondary relative"
+          >
+            <ClockIcon className="w-5 h-5 mr-2" />
+            任务队列
+            {activeTaskCount > 0 && (
+              <span className="absolute -top-1 -right-1 bg-primary-500 text-white text-xs w-5 h-5 rounded-full flex items-center justify-center">
+                {activeTaskCount}
+              </span>
+            )}
           </button>
           <button 
             onClick={() => setIsEditMode(!isEditMode)} 
@@ -435,6 +464,25 @@ export default function Notes() {
           setViewingCategory(null);
         }}
         category={viewingCategory}
+      />
+
+      {/* Document Upload Modal */}
+      <DocumentUploadModal
+        isOpen={showDocumentModal}
+        onClose={() => setShowDocumentModal(false)}
+        onSuccess={(conversationId) => {
+          setShowDocumentModal(false);
+          fetchData();
+          if (conversationId) {
+            navigate(`/notes/${conversationId}`);
+          }
+        }}
+      />
+
+      {/* Document Task List */}
+      <DocumentTaskList
+        isOpen={showTaskList}
+        onClose={() => setShowTaskList(false)}
       />
     </div>
   );

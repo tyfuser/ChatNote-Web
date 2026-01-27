@@ -128,8 +128,8 @@ export default function MessageEditor({ conversationId, messages, onUpdate }: Me
                     <textarea
                       value={editContent}
                       onChange={(e) => setEditContent(e.target.value)}
-                      className="input text-sm resize-none w-full"
-                      rows={4}
+                      className="input text-sm resize-y w-full min-h-[100px]"
+                      rows={6}
                       autoFocus
                     />
                     <div className="flex gap-2">
@@ -150,11 +150,9 @@ export default function MessageEditor({ conversationId, messages, onUpdate }: Me
                     </div>
                   </div>
                 ) : (
-                  <p className={`text-sm text-surface-700 dark:text-surface-300 whitespace-pre-wrap ${isExcluded ? 'line-through' : ''}`}>
-                    {msg.content.length > 500 
-                      ? msg.content.substring(0, 500) + '...' 
-                      : msg.content}
-                  </p>
+                  <div className={`text-sm text-surface-700 dark:text-surface-300 whitespace-pre-wrap max-h-[300px] overflow-y-auto ${isExcluded ? 'line-through opacity-60' : ''}`}>
+                    {msg.content}
+                  </div>
                 )}
               </div>
 

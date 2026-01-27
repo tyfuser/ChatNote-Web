@@ -619,3 +619,43 @@ model Fork {
   @@index([sourcePostId])
   @@index([sourceType, sourceId])
 }
+
+// ============================================================
+// Document Tasks (文档解析任务)
+// ============================================================
+
+model DocumentTask {
+  id            String    @id @default(cuid())
+  userId        String
+  
+  // 文件信息
+  fileName      String
+  fileType      String    // pdf, pptx, docx
+  filePath      String
+  fileSize      Int?      // 文件大小（字节）
+  
+  // 进度信息
+  totalPages    Int       @default(0)
+  currentPage   Int       @default(0)
+  status        String    @default("pending") // pending, processing, completed, failed, cancelled
+  error         String?   @db.Text
+  
+  // 关联的对话（生成结果）
+  conversationId String?
+  
+  // 分区关联
+  categoryId    String?
+  
+  // AI配置
+  aiProvider    String?
+  aiModel       String?
+  isBilingual   Boolean   @default(false)  // 是否双语输出
+  
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  completedAt   DateTime?
+  
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+}

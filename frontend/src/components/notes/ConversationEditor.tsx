@@ -234,11 +234,13 @@ export default function ConversationEditor({ conversations, onUpdate }: Conversa
                   transition={{ duration: 0.2 }}
                   className="border-t border-surface-200 dark:border-surface-700 overflow-hidden"
                 >
-                  <MessageEditor
-                    conversationId={conv.id}
-                    messages={conv.messages || []}
-                    onUpdate={onUpdate}
-                  />
+                  <div className="max-h-[60vh] overflow-y-auto">
+                    <MessageEditor
+                      conversationId={conv.id}
+                      messages={conv.messages || []}
+                      onUpdate={onUpdate}
+                    />
+                  </div>
                 </motion.div>
               )}
             </AnimatePresence>

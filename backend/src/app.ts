@@ -1,11 +1,13 @@
 import express from 'express';
 import cors from 'cors';
+import { createServer } from 'http';
 import { config, validateEnv } from './config/env.js';
 import { prisma } from './config/database.js';
 import './config/passport.js'; // Initialize passport strategies
 import passport from 'passport';
 import routes from './routes/index.js';
 import { errorHandler, notFoundHandler } from './middlewares/errorHandler.js';
+import { initializeWebSocket } from './services/websocketService.js';
 
 // Validate environment variables
 validateEnv();
@@ -70,14 +72,22 @@ app.use(errorHandler);
 
 const PORT = config.port;
 
+// Create HTTP server for Express and WebSocket
+const server = createServer(app);
+
 async function main() {
   try {
     // Test database connection
     await prisma.$connect();
     console.log('✅ Database connected');
     
-    app.listen(PORT, () => {
+    // Initialize WebSocket server
+    initializeWebSocket(server);
+    console.log('✅ WebSocket server initialized');
+    
+    server.listen(PORT, () => {
       console.log(`🚀 Server running on http://localhost:${PORT}`);
+      console.log(`🔌 WebSocket available at ws://localhost:${PORT}/ws`);
       console.log(`📝 API documentation: http://localhost:${PORT}/api`);
       console.log(`🌐 Frontend URL: ${config.frontendUrl}`);
     });

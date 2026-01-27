@@ -620,3 +620,139 @@ export const forkApi = {
   getMyForks: (params?: { page?: number; limit?: number }) =>
     api.get('/forks', { params }),
 };
+
+// ============================================================
+// Document API
+// ============================================================
+
+export interface DocumentTask {
+  id: string;
+  userId: string;
+  fileName: string;
+  fileType: string;
+  filePath: string;
+  fileSize?: number;
+  totalPages: number;
+  currentPage: number;
+  status: 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled';
+  error?: string;
+  conversationId?: string;
+  categoryId?: string;
+  aiProvider?: string;
+  aiModel?: string;
+  isBilingual: boolean;
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string;
+}
+
+export interface DocumentUploadOptions {
+  categoryId?: string;
+  isBilingual?: boolean;
+  aiProvider?: string;
+  aiModel?: string;
+}
+
+export const documentApi = {
+  /**
+   * Upload a document for processing
+   */
+  upload: (file: File, options: DocumentUploadOptions = {}) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (options.categoryId) formData.append('categoryId', options.categoryId);
+    if (options.isBilingual !== undefined) formData.append('isBilingual', String(options.isBilingual));
+    if (options.aiProvider) formData.append('aiProvider', options.aiProvider);
+    if (options.aiModel) formData.append('aiModel', options.aiModel);
+    
+    return api.post('/document/upload', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 60000, // 60 seconds for upload
+    });
+  },
+  
+  /**
+   * Get all tasks for current user
+   */
+  getTasks: (params?: { page?: number; limit?: number; status?: string }) =>
+    api.get('/document/tasks', { params }),
+  
+  /**
+   * Get single task by ID
+   */
+  getTask: (taskId: string) =>
+    api.get(`/document/tasks/${taskId}`),
+  
+  /**
+   * Get file URL for a task
+   */
+  getFileUrl: (taskId: string) =>
+    `${API_BASE_URL}/document/tasks/${taskId}/file`,
+  
+  /**
+   * Cancel a processing task
+   */
+  cancelTask: (taskId: string) =>
+    api.post(`/document/tasks/${taskId}/cancel`),
+  
+  /**
+   * Retry a failed task
+   */
+  retryTask: (taskId: string) =>
+    api.post(`/document/tasks/${taskId}/retry`),
+  
+  /**
+   * Delete a completed/failed task
+   */
+  deleteTask: (taskId: string) =>
+    api.delete(`/document/tasks/${taskId}`),
+  
+  /**
+   * Stream task progress using SSE (fallback for WebSocket)
+   */
+  streamTask: (
+    taskId: string,
+    callbacks: {
+      onProgress: (data: { currentPage: number; totalPages: number; status: string }) => void;
+      onDone: (data: { status: string; conversationId?: string; error?: string }) => void;
+      onError: (error: string) => void;
+    }
+  ): (() => void) => {
+    const token = localStorage.getItem('token');
+    
+    const eventSource = new EventSource(
+      `${API_BASE_URL}/document/tasks/${taskId}/stream?token=${token}`
+    );
+    
+    eventSource.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        
+        if (data.type === 'progress' || data.type === 'status') {
+          callbacks.onProgress({
+            currentPage: data.currentPage || 0,
+            totalPages: data.totalPages || 0,
+            status: data.status || 'processing',
+          });
+        } else if (data.type === 'done') {
+          callbacks.onDone({
+            status: data.status,
+            conversationId: data.conversationId,
+            error: data.error,
+          });
+          eventSource.close();
+        }
+      } catch (err) {
+        console.error('[DocumentAPI] SSE parse error:', err);
+      }
+    };
+    
+    eventSource.onerror = () => {
+      callbacks.onError('连接中断');
+      eventSource.close();
+    };
+    
+    // Return cleanup function
+    return () => eventSource.close();
+  },
+};

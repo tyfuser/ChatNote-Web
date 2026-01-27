@@ -17,6 +17,7 @@ import * as searchController from '../controllers/searchController.js';
 import * as syncController from '../controllers/syncController.js';
 import * as noteController from '../controllers/noteController.js';
 import * as settingsController from '../controllers/settingsController.js';
+import * as documentController from '../controllers/documentController.js';
 
 const router = Router();
 
@@ -399,5 +400,31 @@ router.get('/sync/full', authenticate, syncController.fullSync);
 router.get('/sync/incremental', authenticate, syncController.incrementalSync);
 router.post('/sync/conversation', authenticate, syncController.syncConversation);
 router.post('/sync/conversations', authenticate, syncController.syncConversations);
+
+// ============================================================
+// Document Processing Routes
+// ============================================================
+
+router.post(
+  '/document/upload',
+  authenticate,
+  documentController.upload.single('file'),
+  validate(documentController.uploadValidation),
+  documentController.uploadDocument
+);
+
+router.get(
+  '/document/tasks',
+  authenticate,
+  validate(documentController.getTasksValidation),
+  documentController.getTasks
+);
+
+router.get('/document/tasks/:id', authenticate, documentController.getTask);
+router.get('/document/tasks/:id/file', authenticate, documentController.getDocumentFile);
+router.get('/document/tasks/:id/stream', authenticate, documentController.streamTaskProgress);
+router.post('/document/tasks/:id/cancel', authenticate, documentController.cancelTaskController);
+router.post('/document/tasks/:id/retry', authenticate, documentController.retryTask);
+router.delete('/document/tasks/:id', authenticate, documentController.deleteTask);
 
 export default router;
