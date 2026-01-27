@@ -7,26 +7,23 @@
 set -e
 
 DEPLOY_DIR="/var/www/ChatNote-Web"
-# GitHub 镜像代理（国内服务器使用）
-GITHUB_MIRROR="https://ghproxy.com/"
+
+# 设置代理环境变量（使用本地 mihomo 代理）
+export http_proxy="http://127.0.0.1:7890"
+export https_proxy="http://127.0.0.1:7890"
+export HTTP_PROXY="http://127.0.0.1:7890"
+export HTTPS_PROXY="http://127.0.0.1:7890"
 
 echo "=========================================="
 echo "ChatNote-Web 快速更新"
 echo "=========================================="
+echo "使用本地代理: http://127.0.0.1:7890"
 
 cd $DEPLOY_DIR
 
 # 拉取最新代码
 echo "[1/4] 拉取最新代码..."
-# 获取原始远程地址
-ORIGINAL_URL=$(git remote get-url origin)
-# 如果是 GitHub 地址且未使用镜像，则通过镜像拉取
-if [[ "$ORIGINAL_URL" == https://github.com/* ]] && [[ "$ORIGINAL_URL" != *"ghproxy.com"* ]]; then
-    echo "使用镜像加速: ${GITHUB_MIRROR}"
-    git pull "${GITHUB_MIRROR}${ORIGINAL_URL}"
-else
-    git pull
-fi
+git pull origin main
 
 # 更新后端
 echo "[2/4] 更新后端..."
