@@ -41,6 +41,13 @@ pm2 restart chatnote-backend
 # 更新前端
 echo "[5/6] 更新前端..."
 cd ../frontend
+
+# 确保 .env.production 配置正确
+if [ ! -f .env.production ] || ! grep -q "VITE_API_URL=/api" .env.production; then
+  echo "配置 .env.production..."
+  echo 'VITE_API_URL=/api' > .env.production
+fi
+
 npm install
 npm run build
 sudo cp -r dist/* /var/www/html/
