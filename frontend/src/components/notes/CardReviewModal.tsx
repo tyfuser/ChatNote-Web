@@ -44,14 +44,10 @@ interface CardReviewModalProps {
 function CardContent({
   card,
   isCenter,
-  isHovered,
-  relatedConversations,
   onEdit,
 }: {
   card: KnowledgeCard;
   isCenter: boolean;
-  isHovered?: boolean;
-  relatedConversations?: Conversation[];
   onEdit?: () => void;
 }) {
   return (
@@ -111,21 +107,34 @@ function CardContent({
           </div>
         )}
       </div>
+    </>
+  );
+}
 
-      {/* Hover Overlay for Conversations - only for center card */}
-      {isCenter && isHovered && relatedConversations && relatedConversations.length > 0 && (
+// Related Conversations Panel Component (displayed on the right side)
+function RelatedConversationsPanel({
+  conversations,
+  isVisible,
+}: {
+  conversations: Conversation[];
+  isVisible: boolean;
+}) {
+  return (
+    <AnimatePresence>
+      {isVisible && conversations.length > 0 && (
         <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="absolute inset-0 bg-black/85 rounded-2xl p-4 overflow-y-auto"
+          initial={{ opacity: 0, x: 20 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={{ opacity: 0, x: 20 }}
+          transition={{ type: 'spring', stiffness: 300, damping: 30 }}
+          className="w-72 h-[380px] bg-surface-800 dark:bg-surface-900 rounded-2xl shadow-2xl border border-surface-700 p-4 overflow-hidden flex flex-col"
         >
           <div className="flex items-center gap-2 mb-3 text-white">
             <ChatBubbleLeftRightIcon className="w-4 h-4" />
-            <span className="text-sm font-medium">关联对话 ({relatedConversations.length})</span>
+            <span className="text-sm font-medium">关联对话 ({conversations.length})</span>
           </div>
-          <div className="space-y-3">
-            {relatedConversations.slice(0, 2).map((conv) => (
+          <div className="flex-1 overflow-y-auto space-y-3">
+            {conversations.slice(0, 3).map((conv) => (
               <div key={conv.id} className="bg-white/10 rounded-lg p-3">
                 <p className="text-xs text-white font-medium mb-2 truncate">{conv.title}</p>
                 <div className="space-y-1.5">
@@ -141,7 +150,7 @@ function CardContent({
           </div>
         </motion.div>
       )}
-    </>
+    </AnimatePresence>
   );
 }
 
@@ -196,71 +205,80 @@ function CardCarousel({
   };
 
   return (
-    <div
-      className="relative w-full h-full flex items-center justify-center overflow-hidden"
-      style={{ 
-        perspective: '1200px',
-        perspectiveOrigin: 'center center',
-      }}
-    >
-      <div 
-        className="relative"
-        style={{
-          width: '360px',
-          height: '400px',
-          transformStyle: 'preserve-3d',
+    <div className="relative w-full h-full flex items-center justify-center gap-4 px-4">
+      {/* Card Carousel */}
+      <div
+        className="relative flex items-center justify-center"
+        style={{ 
+          perspective: '1200px',
+          perspectiveOrigin: 'center center',
+          width: '500px',
+          height: '100%',
         }}
       >
-        {visibleCards.map(({ card, offset, index }) => {
-          const isCenter = offset === 0;
-          const style = getCardStyle(offset);
-          
-          return (
-            <motion.div
-              key={index}
-              animate={{
-                x: style.x,
-                rotateY: style.rotateY,
-                scale: style.scale,
-                opacity: style.opacity,
-              }}
-              transition={{
-                type: 'spring',
-                stiffness: 300,
-                damping: 30,
-              }}
-              onMouseEnter={() => isCenter && setIsHovered(true)}
-              onMouseLeave={() => isCenter && setIsHovered(false)}
-              style={{
-                position: 'absolute',
-                left: '50%',
-                top: '50%',
-                width: '340px',
-                height: '380px',
-                marginLeft: '-170px',
-                marginTop: '-190px',
-                transformStyle: 'preserve-3d',
-                zIndex: style.zIndex,
-                filter: isCenter ? 'none' : 'blur(2px)',
-                pointerEvents: isCenter ? 'auto' : 'none',
-              }}
-              className={`rounded-2xl bg-white dark:bg-surface-800 shadow-2xl border-2 ${
-                isCenter 
-                  ? 'border-primary-300 dark:border-primary-700' 
-                  : 'border-surface-200 dark:border-surface-700'
-              }`}
-            >
-              <CardContent
-                card={card}
-                isCenter={isCenter}
-                isHovered={isCenter && isHovered}
-                relatedConversations={isCenter ? relatedConversations : undefined}
-                onEdit={isCenter ? onEdit : undefined}
-              />
-            </motion.div>
-          );
-        })}
+        <div 
+          className="relative"
+          style={{
+            width: '360px',
+            height: '400px',
+            transformStyle: 'preserve-3d',
+          }}
+        >
+          {visibleCards.map(({ card, offset, index }) => {
+            const isCenter = offset === 0;
+            const style = getCardStyle(offset);
+            
+            return (
+              <motion.div
+                key={index}
+                animate={{
+                  x: style.x,
+                  rotateY: style.rotateY,
+                  scale: style.scale,
+                  opacity: style.opacity,
+                }}
+                transition={{
+                  type: 'spring',
+                  stiffness: 300,
+                  damping: 30,
+                }}
+                onMouseEnter={() => isCenter && setIsHovered(true)}
+                onMouseLeave={() => isCenter && setIsHovered(false)}
+                style={{
+                  position: 'absolute',
+                  left: '50%',
+                  top: '50%',
+                  width: '340px',
+                  height: '380px',
+                  marginLeft: '-170px',
+                  marginTop: '-190px',
+                  transformStyle: 'preserve-3d',
+                  zIndex: style.zIndex,
+                  filter: isCenter ? 'none' : 'blur(2px)',
+                  pointerEvents: isCenter ? 'auto' : 'none',
+                }}
+                className={`rounded-2xl bg-white dark:bg-surface-800 shadow-2xl border-2 ${
+                  isCenter 
+                    ? 'border-primary-300 dark:border-primary-700' 
+                    : 'border-surface-200 dark:border-surface-700'
+                }`}
+              >
+                <CardContent
+                  card={card}
+                  isCenter={isCenter}
+                  onEdit={isCenter ? onEdit : undefined}
+                />
+              </motion.div>
+            );
+          })}
+        </div>
       </div>
+
+      {/* Related Conversations Panel - displayed on the right */}
+      <RelatedConversationsPanel
+        conversations={relatedConversations}
+        isVisible={isHovered && relatedConversations.length > 0}
+      />
     </div>
   );
 }
