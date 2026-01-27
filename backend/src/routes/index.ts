@@ -8,6 +8,7 @@ import * as authController from '../controllers/authController.js';
 import * as categoryController from '../controllers/categoryController.js';
 import * as conversationController from '../controllers/conversationController.js';
 import * as cardController from '../controllers/cardController.js';
+import * as folderController from '../controllers/folderController.js';
 import * as shareController from '../controllers/shareController.js';
 import * as postController from '../controllers/postController.js';
 import * as forkController from '../controllers/forkController.js';
@@ -161,6 +162,44 @@ router.post(
 
 router.put('/cards/:id', authenticate, cardController.updateCard);
 router.delete('/cards/:id', authenticate, cardController.deleteCard);
+
+// ============================================================
+// Card Folder Routes
+// ============================================================
+
+router.get(
+  '/folders',
+  authenticate,
+  validate(folderController.getFoldersValidation),
+  folderController.getFolders
+);
+
+router.get('/folders/:id', authenticate, folderController.getFolder);
+
+router.post(
+  '/folders',
+  authenticate,
+  validate(folderController.createFolderValidation),
+  folderController.createFolder
+);
+
+router.put('/folders/reorder', authenticate, folderController.reorderFolders);
+
+router.put(
+  '/folders/:id',
+  authenticate,
+  validate(folderController.updateFolderValidation),
+  folderController.updateFolder
+);
+
+router.delete('/folders/:id', authenticate, folderController.deleteFolder);
+
+router.post(
+  '/folders/:id/cards',
+  authenticate,
+  validate(folderController.moveCardsValidation),
+  folderController.moveCardsToFolder
+);
 
 // ============================================================
 // Share & Community Routes

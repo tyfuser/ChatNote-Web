@@ -77,6 +77,7 @@ model Category {
   // Relations
   conversations Conversation[]
   cards         KnowledgeCard[]
+  folders       CardFolder[]
   generatedNotes GeneratedNote[]
   
   // Post embeds
@@ -143,6 +144,37 @@ model Message {
 }
 
 // ============================================================
+// Card Folders (卡片文件夹)
+// ============================================================
+
+model CardFolder {
+  id          String    @id @default(cuid())
+  name        String
+  color       String?
+  icon        String?
+  
+  userId      String
+  
+  categoryId  String
+  category    Category  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  
+  // Review status: normal, paused, focused
+  reviewStatus String   @default("normal")
+  
+  // Ordering
+  order       Int       @default(0)
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  
+  // Relations
+  cards       KnowledgeCard[]
+  
+  @@index([userId])
+  @@index([categoryId])
+}
+
+// ============================================================
 // Knowledge Cards (知识卡片)
 // ============================================================
 
@@ -156,6 +188,10 @@ model KnowledgeCard {
   
   categoryId  String?
   category    Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  
+  // Folder relation (sub-level of category)
+  folderId    String?
+  folder      CardFolder? @relation(fields: [folderId], references: [id], onDelete: SetNull)
   
   // Spaced repetition fields
   reviewCount     Int       @default(0)
@@ -190,6 +226,7 @@ model KnowledgeCard {
   
   @@index([userId])
   @@index([categoryId])
+  @@index([folderId])
   @@index([nextReviewAt])
   @@index([generatedNoteId])
 }

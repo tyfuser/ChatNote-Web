@@ -41,12 +41,28 @@ export const batchSaveValidation = [
  * GET /api/cards
  */
 export const getCards = asyncHandler(async (req: Request, res: Response) => {
-  const { categoryId, page = 1, limit = 20 } = req.query;
+  const { categoryId, folderId, unfiled, search, page = 1, limit = 20 } = req.query;
   const userId = req.user!.id;
 
   const where: any = { userId };
   if (categoryId) {
     where.categoryId = categoryId;
+  }
+  
+  // Filter by folder
+  if (folderId) {
+    where.folderId = folderId;
+  } else if (unfiled === 'true') {
+    // Only get cards without a folder
+    where.folderId = null;
+  }
+
+  // Search in front and back
+  if (search && typeof search === 'string' && search.trim()) {
+    where.OR = [
+      { front: { contains: search.trim(), mode: 'insensitive' } },
+      { back: { contains: search.trim(), mode: 'insensitive' } },
+    ];
   }
 
   const [cards, total] = await Promise.all([
@@ -54,6 +70,7 @@ export const getCards = asyncHandler(async (req: Request, res: Response) => {
       where,
       include: {
         category: true,
+        folder: true,
         tags: {
           include: { tag: true },
         },
@@ -75,15 +92,30 @@ export const getCards = asyncHandler(async (req: Request, res: Response) => {
     title: card.front,
     content: card.back,
     categoryId: card.categoryId,
+    category: card.category ? {
+      id: card.category.id,
+      name: card.category.name,
+      color: card.category.color,
+    } : null,
     categoryName: card.category?.name,
     categoryColor: card.category?.color,
+    folderId: card.folderId,
+    folder: card.folder ? {
+      id: card.folder.id,
+      name: card.folder.name,
+      color: card.folder.color,
+      reviewStatus: card.folder.reviewStatus,
+    } : null,
     tags: card.tags.map(t => t.tag.name),
     conversationIds: card.conversationIds,
     generatedNoteId: card.generatedNoteId,
     isCustom: card.isCustom,
     order: card.order,
-    reviewCount: card.reviewCount,
+    reviewCount: card.reviewCount ?? 0,
+    interval: card.interval ?? 0,
+    easeFactor: card.easeFactor ?? 2.5,
     nextReviewAt: card.nextReviewAt,
+    lastReviewedAt: card.lastReviewedAt,
     createdAt: card.createdAt,
     updatedAt: card.updatedAt,
   }));
@@ -125,13 +157,21 @@ export const getCard = asyncHandler(async (req: Request, res: Response) => {
     title: card.front,
     content: card.back,
     categoryId: card.categoryId,
+    category: card.category ? {
+      id: card.category.id,
+      name: card.category.name,
+      color: card.category.color,
+    } : null,
     categoryName: card.category?.name,
     tags: card.tags.map(t => t.tag.name),
     conversationIds: card.conversationIds,
     generatedNoteId: card.generatedNoteId,
     isCustom: card.isCustom,
-    reviewCount: card.reviewCount,
+    reviewCount: card.reviewCount ?? 0,
+    interval: card.interval ?? 0,
+    easeFactor: card.easeFactor ?? 2.5,
     nextReviewAt: card.nextReviewAt,
+    lastReviewedAt: card.lastReviewedAt,
     createdAt: card.createdAt,
     updatedAt: card.updatedAt,
   });
@@ -142,7 +182,7 @@ export const getCard = asyncHandler(async (req: Request, res: Response) => {
  * POST /api/cards
  */
 export const createCard = asyncHandler(async (req: Request, res: Response) => {
-  const { front, back, categoryId, tags } = req.body;
+  const { front, back, categoryId, folderId, tags } = req.body;
   const userId = req.user!.id;
 
   // Verify category if provided
@@ -155,12 +195,23 @@ export const createCard = asyncHandler(async (req: Request, res: Response) => {
     }
   }
 
+  // Verify folder if provided
+  if (folderId) {
+    const folder = await prisma.cardFolder.findFirst({
+      where: { id: folderId, userId },
+    });
+    if (!folder) {
+      return sendError(res, '文件夹不存在', 404);
+    }
+  }
+
   const card = await prisma.knowledgeCard.create({
     data: {
       front,
       back,
       userId,
       categoryId,
+      folderId,
       sourceType: 'manual',
       isCustom: true,
     },
@@ -194,7 +245,7 @@ export const createCard = asyncHandler(async (req: Request, res: Response) => {
  */
 export const updateCard = asyncHandler(async (req: Request, res: Response) => {
   const { id } = req.params;
-  const { front, back, tags } = req.body;
+  const { front, back, folderId, tags } = req.body;
   const userId = req.user!.id;
 
   const card = await prisma.knowledgeCard.findFirst({
@@ -205,11 +256,22 @@ export const updateCard = asyncHandler(async (req: Request, res: Response) => {
     return sendError(res, '卡片不存在', 404);
   }
 
+  // Verify folder if provided
+  if (folderId !== undefined && folderId !== null) {
+    const folder = await prisma.cardFolder.findFirst({
+      where: { id: folderId, userId },
+    });
+    if (!folder) {
+      return sendError(res, '文件夹不存在', 404);
+    }
+  }
+
   const updated = await prisma.knowledgeCard.update({
     where: { id },
     data: {
       front: front !== undefined ? front : card.front,
       back: back !== undefined ? back : card.back,
+      ...(folderId !== undefined && { folderId }),
       updatedAt: new Date(),
     },
   });
@@ -272,25 +334,43 @@ export const deleteCard = asyncHandler(async (req: Request, res: Response) => {
  * GET /api/cards/due
  */
 export const getDueCards = asyncHandler(async (req: Request, res: Response) => {
-  const { categoryId, limit = 20 } = req.query;
+  const { categoryId, folderId, limit = 20 } = req.query;
   const userId = req.user!.id;
 
-  const where: any = {
+  // Base conditions for due cards
+  const baseWhere: any = {
     userId,
     OR: [
       { nextReviewAt: null },
       { nextReviewAt: { lte: new Date() } },
     ],
+    // Exclude cards in paused folders
+    NOT: {
+      folder: {
+        reviewStatus: 'paused',
+      },
+    },
   };
 
   if (categoryId) {
-    where.categoryId = categoryId;
+    baseWhere.categoryId = categoryId;
   }
 
-  const cards = await prisma.knowledgeCard.findMany({
-    where,
+  if (folderId) {
+    baseWhere.folderId = folderId;
+  }
+
+  // First, get focused folder cards
+  const focusedCards = await prisma.knowledgeCard.findMany({
+    where: {
+      ...baseWhere,
+      folder: {
+        reviewStatus: 'focused',
+      },
+    },
     include: {
       category: true,
+      folder: true,
       tags: {
         include: { tag: true },
       },
@@ -302,12 +382,54 @@ export const getDueCards = asyncHandler(async (req: Request, res: Response) => {
     take: Number(limit),
   });
 
+  // Then get normal cards to fill the rest
+  const remainingLimit = Number(limit) - focusedCards.length;
+  let normalCards: typeof focusedCards = [];
+
+  if (remainingLimit > 0) {
+    normalCards = await prisma.knowledgeCard.findMany({
+      where: {
+        ...baseWhere,
+        OR: [
+          { folderId: null },
+          { folder: { reviewStatus: 'normal' } },
+        ],
+      },
+      include: {
+        category: true,
+        folder: true,
+        tags: {
+          include: { tag: true },
+        },
+      },
+      orderBy: [
+        { nextReviewAt: 'asc' },
+        { createdAt: 'asc' },
+      ],
+      take: remainingLimit,
+    });
+  }
+
+  // Combine: focused first, then normal
+  const cards = [...focusedCards, ...normalCards];
+
   const formattedCards = cards.map(card => ({
     id: card.id,
     front: card.front,
     back: card.back,
     categoryId: card.categoryId,
+    category: card.category ? {
+      id: card.category.id,
+      name: card.category.name,
+      color: card.category.color,
+    } : null,
     categoryName: card.category?.name,
+    folderId: card.folderId,
+    folder: card.folder ? {
+      id: card.folder.id,
+      name: card.folder.name,
+      reviewStatus: card.folder.reviewStatus,
+    } : null,
     tags: card.tags.map(t => t.tag.name),
     reviewCount: card.reviewCount,
   }));
@@ -322,8 +444,14 @@ export const getDueCards = asyncHandler(async (req: Request, res: Response) => {
 export const getReviewStats = asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user!.id;
 
-  const [total, dueNow, reviewed] = await Promise.all([
+  // Get start of today (UTC)
+  const todayStart = new Date();
+  todayStart.setUTCHours(0, 0, 0, 0);
+
+  const [total, dueNow, reviewedToday, newCards] = await Promise.all([
+    // Total cards count
     prisma.knowledgeCard.count({ where: { userId } }),
+    // Due now (never reviewed or past due date)
     prisma.knowledgeCard.count({
       where: {
         userId,
@@ -333,10 +461,18 @@ export const getReviewStats = asyncHandler(async (req: Request, res: Response) =
         ],
       },
     }),
+    // Reviewed today (lastReviewedAt is today)
     prisma.knowledgeCard.count({
       where: {
         userId,
-        reviewCount: { gt: 0 },
+        lastReviewedAt: { gte: todayStart },
+      },
+    }),
+    // New cards (never reviewed, reviewCount = 0)
+    prisma.knowledgeCard.count({
+      where: {
+        userId,
+        reviewCount: 0,
       },
     }),
   ]);
@@ -344,8 +480,8 @@ export const getReviewStats = asyncHandler(async (req: Request, res: Response) =
   sendSuccess(res, {
     total,
     dueNow,
-    reviewed,
-    new: total - reviewed,
+    reviewedToday,
+    newCards,
   });
 });
 
