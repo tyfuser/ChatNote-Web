@@ -7,6 +7,7 @@ interface AuthState {
   user: User | null;
   token: string | null;
   isLoading: boolean;
+  isInitialized: boolean;
   isAuthenticated: boolean;
   
   // Actions
@@ -16,6 +17,7 @@ interface AuthState {
   fetchUser: () => Promise<void>;
   updateProfile: (data: { name?: string; avatar?: string; bio?: string }) => Promise<void>;
   setToken: (token: string) => void;
+  initialize: () => Promise<void>;
 }
 
 export const useAuthStore = create<AuthState>()(
@@ -24,6 +26,7 @@ export const useAuthStore = create<AuthState>()(
       user: null,
       token: null,
       isLoading: false,
+      isInitialized: false,
       isAuthenticated: false,
       
       login: async (email, password) => {
@@ -60,17 +63,34 @@ export const useAuthStore = create<AuthState>()(
       fetchUser: async () => {
         const token = get().token || localStorage.getItem('token');
         if (!token) {
-          set({ isAuthenticated: false });
+          set({ isAuthenticated: false, isInitialized: true });
           return;
         }
         
         set({ isLoading: true });
         try {
           const res = await authApi.getMe();
-          set({ user: res.data.data, isAuthenticated: true, isLoading: false });
+          set({ user: res.data.data, isAuthenticated: true, isLoading: false, isInitialized: true });
         } catch {
           localStorage.removeItem('token');
-          set({ user: null, token: null, isAuthenticated: false, isLoading: false });
+          set({ user: null, token: null, isAuthenticated: false, isLoading: false, isInitialized: true });
+        }
+      },
+      
+      initialize: async () => {
+        const token = get().token || localStorage.getItem('token');
+        if (!token) {
+          set({ isAuthenticated: false, isInitialized: true, isLoading: false });
+          return;
+        }
+        
+        set({ isLoading: true, token });
+        try {
+          const res = await authApi.getMe();
+          set({ user: res.data.data, isAuthenticated: true, isLoading: false, isInitialized: true });
+        } catch {
+          localStorage.removeItem('token');
+          set({ user: null, token: null, isAuthenticated: false, isLoading: false, isInitialized: true });
         }
       },
       

@@ -1,9 +1,41 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Dialog } from '@headlessui/react';
-import { XMarkIcon, TrashIcon } from '@heroicons/react/24/outline';
+import { XMarkIcon, TrashIcon, DocumentTextIcon } from '@heroicons/react/24/outline';
 import toast from 'react-hot-toast';
 import { cardApi } from '../../services/api';
 import type { KnowledgeCard, Category } from '../../types';
+
+// Draft storage key
+const DRAFT_KEY_PREFIX = 'card-draft-';
+
+interface CardDraft {
+  front: string;
+  back: string;
+  categoryId: string;
+  savedAt: number;
+}
+
+function getDraftKey(cardId?: string): string {
+  return cardId ? `${DRAFT_KEY_PREFIX}${cardId}` : `${DRAFT_KEY_PREFIX}new`;
+}
+
+function saveDraft(cardId: string | undefined, draft: CardDraft): void {
+  localStorage.setItem(getDraftKey(cardId), JSON.stringify(draft));
+}
+
+function loadDraft(cardId?: string): CardDraft | null {
+  const data = localStorage.getItem(getDraftKey(cardId));
+  if (!data) return null;
+  try {
+    return JSON.parse(data);
+  } catch {
+    return null;
+  }
+}
+
+function clearDraft(cardId?: string): void {
+  localStorage.removeItem(getDraftKey(cardId));
+}
 
 interface CardModalProps {
   isOpen: boolean;
@@ -26,18 +58,85 @@ export default function CardModal({
   const [back, setBack] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [hasDraft, setHasDraft] = useState(false);
+  const [showDraftPrompt, setShowDraftPrompt] = useState(false);
   
+  // Check for draft when modal opens
   useEffect(() => {
-    if (card) {
-      setFront(card.front);
-      setBack(card.back);
-      setCategoryId(card.categoryId || '');
+    if (isOpen) {
+      const draft = loadDraft(card?.id);
+      if (draft) {
+        // Check if draft is different from current card
+        const isDifferent = card 
+          ? (draft.front !== card.front || draft.back !== card.back || draft.categoryId !== (card.categoryId || ''))
+          : (draft.front || draft.back);
+        
+        if (isDifferent) {
+          setHasDraft(true);
+          setShowDraftPrompt(true);
+        } else {
+          // Draft is same as card, clear it
+          clearDraft(card?.id);
+        }
+      }
+      
+      // Set initial values from card
+      if (card) {
+        setFront(card.front);
+        setBack(card.back);
+        setCategoryId(card.categoryId || '');
+      } else {
+        setFront('');
+        setBack('');
+        setCategoryId('');
+      }
     } else {
-      setFront('');
-      setBack('');
-      setCategoryId('');
+      setShowDraftPrompt(false);
     }
   }, [card, isOpen]);
+  
+  // Auto-save draft on changes
+  const saveDraftDebounced = useCallback(() => {
+    if (!isOpen) return;
+    
+    const hasContent = front.trim() || back.trim();
+    const hasChanged = card 
+      ? (front !== card.front || back !== card.back || categoryId !== (card.categoryId || ''))
+      : hasContent;
+    
+    if (hasChanged && hasContent) {
+      saveDraft(card?.id, {
+        front,
+        back,
+        categoryId,
+        savedAt: Date.now(),
+      });
+      setHasDraft(true);
+    }
+  }, [front, back, categoryId, card, isOpen]);
+  
+  // Debounced auto-save
+  useEffect(() => {
+    const timer = setTimeout(saveDraftDebounced, 500);
+    return () => clearTimeout(timer);
+  }, [saveDraftDebounced]);
+  
+  const handleRestoreDraft = () => {
+    const draft = loadDraft(card?.id);
+    if (draft) {
+      setFront(draft.front);
+      setBack(draft.back);
+      setCategoryId(draft.categoryId);
+      toast.success('已恢复草稿');
+    }
+    setShowDraftPrompt(false);
+  };
+  
+  const handleDiscardDraft = () => {
+    clearDraft(card?.id);
+    setHasDraft(false);
+    setShowDraftPrompt(false);
+  };
   
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -56,6 +155,9 @@ export default function CardModal({
         await cardApi.create({ front, back, categoryId: categoryId || undefined });
         toast.success('创建成功');
       }
+      // Clear draft on successful save
+      clearDraft(card?.id);
+      setHasDraft(false);
       onSuccess();
     } catch (error) {
       toast.error(card ? '更新失败' : '创建失败');
@@ -90,6 +192,42 @@ export default function CardModal({
           </div>
           
           <form onSubmit={handleSubmit} className="space-y-4">
+            {/* Draft restore prompt */}
+            {showDraftPrompt && (
+              <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <DocumentTextIcon className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+                  <span className="text-sm text-amber-700 dark:text-amber-300">
+                    检测到未保存的草稿
+                  </span>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDiscardDraft}
+                    className="text-xs px-2 py-1 rounded bg-surface-200 dark:bg-surface-600 hover:bg-surface-300 dark:hover:bg-surface-500 transition-colors"
+                  >
+                    丢弃
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRestoreDraft}
+                    className="text-xs px-2 py-1 rounded bg-amber-500 text-white hover:bg-amber-600 transition-colors"
+                  >
+                    恢复
+                  </button>
+                </div>
+              </div>
+            )}
+            
+            {/* Draft indicator */}
+            {hasDraft && !showDraftPrompt && (
+              <div className="text-xs text-surface-500 flex items-center gap-1">
+                <DocumentTextIcon className="w-3.5 h-3.5" />
+                草稿已自动保存
+              </div>
+            )}
+            
             <div>
               <label className="block text-sm font-medium mb-2">正面（问题/术语）</label>
               <textarea
@@ -135,15 +273,15 @@ export default function CardModal({
                 <p className="text-sm text-surface-500 mb-2">复习统计</p>
                 <div className="grid grid-cols-3 gap-4 text-center">
                   <div>
-                    <p className="text-lg font-bold">{card.reviewCount}</p>
+                    <p className="text-lg font-bold">{card.reviewCount ?? 0}</p>
                     <p className="text-xs text-surface-500">复习次数</p>
                   </div>
                   <div>
-                    <p className="text-lg font-bold">{card.interval}</p>
+                    <p className="text-lg font-bold">{card.interval ?? 0}</p>
                     <p className="text-xs text-surface-500">间隔天数</p>
                   </div>
                   <div>
-                    <p className="text-lg font-bold">{card.easeFactor.toFixed(1)}</p>
+                    <p className="text-lg font-bold">{(card.easeFactor ?? 2.5).toFixed(1)}</p>
                     <p className="text-xs text-surface-500">难度系数</p>
                   </div>
                 </div>

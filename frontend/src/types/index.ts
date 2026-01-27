@@ -84,6 +84,8 @@ export interface KnowledgeCard {
   back: string;
   category?: Category;
   categoryId?: string;
+  folder?: CardFolder;
+  folderId?: string;
   reviewCount: number;
   easeFactor: number;
   interval: number;
@@ -93,6 +95,29 @@ export interface KnowledgeCard {
   sourceId?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export type FolderReviewStatus = 'normal' | 'paused' | 'focused';
+
+export interface CardFolder {
+  id: string;
+  name: string;
+  color?: string;
+  icon?: string;
+  categoryId: string;
+  category?: Category;
+  reviewStatus: FolderReviewStatus;
+  order: number;
+  stats?: FolderStats;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FolderStats {
+  total: number;
+  dueNow: number;
+  reviewedToday: number;
+  newCards: number;
 }
 
 export interface CardReviewStats {

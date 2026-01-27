@@ -125,10 +125,10 @@ export const conversationApi = {
 // ============================================================
 
 export const cardApi = {
-  getAll: (params?: { page?: number; limit?: number; categoryId?: string; search?: string }) =>
+  getAll: (params?: { page?: number; limit?: number; categoryId?: string; folderId?: string; unfiled?: boolean; search?: string }) =>
     api.get('/cards', { params }),
   
-  getDue: (params?: { categoryId?: string; limit?: number }) =>
+  getDue: (params?: { categoryId?: string; folderId?: string; limit?: number }) =>
     api.get('/cards/due', { params }),
   
   getStats: () => api.get('/cards/stats'),
@@ -141,13 +141,13 @@ export const cardApi = {
   getByNote: (noteId: string) =>
     api.get(`/cards/note/${noteId}`),
   
-  create: (data: { front: string; back: string; categoryId?: string; sourceType?: string; sourceId?: string }) =>
+  create: (data: { front: string; back: string; categoryId?: string; folderId?: string; sourceType?: string; sourceId?: string }) =>
     api.post('/cards', data),
   
   batchSave: (data: { categoryId: string; generatedNoteId: string; cards: Array<{ title: string; content: string; tags: string[]; conversationIds: string[] }> }) =>
     api.post('/cards/batch', data),
   
-  update: (id: string, data: { front?: string; back?: string; categoryId?: string | null; tags?: string[] }) =>
+  update: (id: string, data: { front?: string; back?: string; categoryId?: string | null; folderId?: string | null; tags?: string[] }) =>
     api.put(`/cards/${id}`, data),
   
   review: (id: string, quality: number) =>
@@ -157,6 +157,31 @@ export const cardApi = {
   
   generate: (conversationId: string, categoryId?: string) =>
     api.post('/cards/generate', { conversationId, categoryId }),
+};
+
+// ============================================================
+// Folder API
+// ============================================================
+
+export const folderApi = {
+  getAll: (params?: { categoryId?: string }) =>
+    api.get('/folders', { params }),
+  
+  getOne: (id: string) => api.get(`/folders/${id}`),
+  
+  create: (data: { name: string; categoryId: string; color?: string; icon?: string }) =>
+    api.post('/folders', data),
+  
+  update: (id: string, data: { name?: string; color?: string; icon?: string; reviewStatus?: 'normal' | 'paused' | 'focused' }) =>
+    api.put(`/folders/${id}`, data),
+  
+  delete: (id: string) => api.delete(`/folders/${id}`),
+  
+  moveCards: (folderId: string, cardIds: string[]) =>
+    api.post(`/folders/${folderId}/cards`, { cardIds }),
+  
+  reorder: (folderIds: string[]) =>
+    api.put('/folders/reorder', { folderIds }),
 };
 
 // ============================================================

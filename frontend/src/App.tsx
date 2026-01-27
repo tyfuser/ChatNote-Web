@@ -26,9 +26,10 @@ import Tutorial from './pages/Tutorial';
 
 // Protected Route Component
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated, isLoading } = useAuthStore();
+  const { isAuthenticated, isLoading, isInitialized } = useAuthStore();
   
-  if (isLoading) {
+  // Wait for initialization before making any routing decisions
+  if (!isInitialized || isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center gradient-mesh">
         <div className="animate-spin rounded-full h-12 w-12 border-4 border-primary-500 border-t-transparent"></div>
@@ -44,13 +45,13 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 }
 
 function App() {
-  const { fetchUser, token } = useAuthStore();
+  const { initialize, isInitialized } = useAuthStore();
   
   useEffect(() => {
-    if (token) {
-      fetchUser();
+    if (!isInitialized) {
+      initialize();
     }
-  }, [token, fetchUser]);
+  }, [initialize, isInitialized]);
   
   return (
     <Routes>
