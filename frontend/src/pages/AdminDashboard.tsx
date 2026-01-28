@@ -117,9 +117,9 @@ export default function AdminDashboard() {
   const [documentTasks, setDocumentTasks] = useState<AdminDocumentTask[]>([]);
   
   // Data detail modal
-  const [selectedDataItem, setSelectedDataItem] = useState<unknown>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [selectedDataItem, setSelectedDataItem] = useState<any>(null);
   const [showDataDetail, setShowDataDetail] = useState(false);
-  const [editingData, setEditingData] = useState<Record<string, unknown> | null>(null);
   
   // Batch selection
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -150,10 +150,10 @@ export default function AdminDashboard() {
         adminApi.getServerStatus(),
       ]);
       
-      setStats(statsRes.data.data);
-      setUsers(usersRes.data.data.users);
-      setUsersTotalPages(usersRes.data.data.pagination.totalPages);
-      setServerStatus(serverRes.data.data);
+      setStats(statsRes.data.data ?? null);
+      setUsers(usersRes.data.data?.users ?? []);
+      setUsersTotalPages(usersRes.data.data?.pagination.totalPages ?? 1);
+      setServerStatus(serverRes.data.data ?? null);
       
       // Fetch invite codes if on that tab
       if (activeTab === 'inviteCodes') {
@@ -161,15 +161,15 @@ export default function AdminDashboard() {
           adminApi.getInviteCodes({ page: inviteCodesPage, limit: 10 }),
           adminApi.getApiKeyProviders(),
         ]);
-        setInviteCodes(codesRes.data.data.codes);
-        setInviteCodesTotalPages(codesRes.data.data.pagination.totalPages);
+        setInviteCodes(codesRes.data.data?.codes ?? []);
+        setInviteCodesTotalPages(codesRes.data.data?.pagination.totalPages ?? 1);
         
         // 设置厂商列表
-        setApiProviders(providersRes.data.data.providers);
+        setApiProviders(providersRes.data.data?.providers ?? []);
         
         // 合并所有模型（用于兼容旧逻辑）
         const allModels = new Set<string>();
-        providersRes.data.data.providers.forEach(p => {
+        providersRes.data.data?.providers?.forEach(p => {
           p.models.forEach(m => allModels.add(m));
         });
         setAvailableModels(Array.from(allModels).sort());
@@ -181,16 +181,16 @@ export default function AdminDashboard() {
           adminApi.getApiKeys({ page: apiKeysPage, limit: 10 }),
           adminApi.getApiUsageStats(),
         ]);
-        setApiKeys(keysRes.data.data.keys);
-        setApiKeysTotalPages(keysRes.data.data.pagination.totalPages);
-        setApiUsageStats(usageRes.data.data);
+        setApiKeys(keysRes.data.data?.keys ?? []);
+        setApiKeysTotalPages(keysRes.data.data?.pagination.totalPages ?? 1);
+        setApiUsageStats(usageRes.data.data ?? null);
       }
       
       // Fetch available models for user management tab too
       if (activeTab === 'users') {
         const allKeysRes = await adminApi.getApiKeys({ page: 1, limit: 100 });
         const allModels = new Set<string>();
-        allKeysRes.data.data.keys.forEach(key => {
+        allKeysRes.data.data?.keys?.forEach(key => {
           key.supportedModels?.forEach(m => allModels.add(m));
         });
         setAvailableModels(Array.from(allModels).sort());
@@ -199,7 +199,7 @@ export default function AdminDashboard() {
       // Fetch data counts if on data management tab
       if (activeTab === 'dataManagement') {
         const countsRes = await adminApi.getDataCounts();
-        setDataCounts(countsRes.data.data);
+        setDataCounts(countsRes.data.data ?? null);
         await fetchDataByType();
       }
     } catch (err) {
@@ -219,38 +219,38 @@ export default function AdminDashboard() {
       switch (activeDataType) {
         case 'conversations': {
           const res = await adminApi.getConversations(params);
-          setConversations(res.data.data.conversations);
-          setDataTotalPages(res.data.data.pagination.totalPages);
+          setConversations(res.data.data?.conversations ?? []);
+          setDataTotalPages(res.data.data?.pagination.totalPages ?? 1);
           break;
         }
         case 'messages': {
           const res = await adminApi.getMessages(params);
-          setMessages(res.data.data.messages);
-          setDataTotalPages(res.data.data.pagination.totalPages);
+          setMessages(res.data.data?.messages ?? []);
+          setDataTotalPages(res.data.data?.pagination.totalPages ?? 1);
           break;
         }
         case 'cards': {
           const res = await adminApi.getCards(params);
-          setCards(res.data.data.cards);
-          setDataTotalPages(res.data.data.pagination.totalPages);
+          setCards(res.data.data?.cards ?? []);
+          setDataTotalPages(res.data.data?.pagination.totalPages ?? 1);
           break;
         }
         case 'generatedNotes': {
           const res = await adminApi.getGeneratedNotes(params);
-          setGeneratedNotes(res.data.data.notes);
-          setDataTotalPages(res.data.data.pagination.totalPages);
+          setGeneratedNotes(res.data.data?.notes ?? []);
+          setDataTotalPages(res.data.data?.pagination.totalPages ?? 1);
           break;
         }
         case 'posts': {
           const res = await adminApi.getPosts(params);
-          setPosts(res.data.data.posts);
-          setDataTotalPages(res.data.data.pagination.totalPages);
+          setPosts(res.data.data?.posts ?? []);
+          setDataTotalPages(res.data.data?.pagination.totalPages ?? 1);
           break;
         }
         case 'documentTasks': {
           const res = await adminApi.getDocumentTasks({ page: dataPage, limit: 20 });
-          setDocumentTasks(res.data.data.tasks);
-          setDataTotalPages(res.data.data.pagination.totalPages);
+          setDocumentTasks(res.data.data?.tasks ?? []);
+          setDataTotalPages(res.data.data?.pagination.totalPages ?? 1);
           break;
         }
       }
@@ -358,7 +358,7 @@ export default function AdminDashboard() {
         dailyLimit: batchDailyLimit || undefined, // 传递自定义限制
         provider: batchProvider !== 'auto' ? batchProvider : undefined, // 手动指定厂商
       });
-      setBatchResult(response.data.data);
+      setBatchResult(response.data.data ?? null);
       fetchData();
     } catch (err) {
       setError(err instanceof Error ? err.message : '批量导入失败');
@@ -383,7 +383,7 @@ export default function AdminDashboard() {
     setLoadingDetails(true);
     try {
       const response = await adminApi.getApiKeyDetails(id);
-      setKeyDetails(response.data.data);
+      setKeyDetails(response.data.data ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : '获取详情失败');
     } finally {
@@ -446,7 +446,7 @@ export default function AdminDashboard() {
       }
       // Refresh data counts and list
       const countsRes = await adminApi.getDataCounts();
-      setDataCounts(countsRes.data.data);
+      setDataCounts(countsRes.data.data ?? null);
       fetchDataByType();
     } catch (err) {
       setError(err instanceof Error ? err.message : '删除失败');
@@ -463,7 +463,7 @@ export default function AdminDashboard() {
       setSelectedIds(new Set());
       // Refresh data counts and list
       const countsRes = await adminApi.getDataCounts();
-      setDataCounts(countsRes.data.data);
+      setDataCounts(countsRes.data.data ?? null);
       fetchDataByType();
     } catch (err) {
       setError(err instanceof Error ? err.message : '批量删除失败');
@@ -701,8 +701,8 @@ export default function AdminDashboard() {
                       const value = e.target.value;
                       setTimeout(() => {
                         adminApi.getUsers({ page: 1, limit: 10, search: value }).then(res => {
-                          setUsers(res.data.data.users);
-                          setUsersTotalPages(res.data.data.pagination.totalPages);
+                          setUsers(res.data.data?.users ?? []);
+                          setUsersTotalPages(res.data.data?.pagination.totalPages ?? 1);
                           setUsersPage(1);
                         });
                       }, 300);
@@ -812,8 +812,8 @@ export default function AdminDashboard() {
                                 onClick={async () => {
                                   if (!confirm(`确定要删除用户 ${user.email} 吗？\n\n${user.isBetaUser ? '该用户是内测用户，删除后其 API 密钥分配将被释放。' : ''}\n\n此操作不可撤销！`)) return;
                                   try {
-                                    const res = await adminApi.deleteUser(user.id);
-                                    alert(res.data.message || '用户已删除');
+                                    await adminApi.deleteUser(user.id);
+                                    alert('用户已删除');
                                     fetchData();
                                   } catch (err) {
                                     setError(err instanceof Error ? err.message : '删除用户失败');

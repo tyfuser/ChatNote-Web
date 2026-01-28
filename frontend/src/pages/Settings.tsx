@@ -107,7 +107,7 @@ export default function Settings() {
         baseUrl: baseUrlToUse,
         useBetaKey: isMaskedKey,
         // 告诉后端用户是否使用自己的密钥（不受限制）
-        useOwnKey: isUsingOwnKey,
+        useOwnKey: isUsingOwnKey || undefined,
       });
       if (res.data.data?.models) {
         setModels(res.data.data.models);

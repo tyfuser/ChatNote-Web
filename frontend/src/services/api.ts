@@ -996,12 +996,17 @@ export interface ApiUsageStats {
   };
   users: {
     betaTotal: number;
-    withActiveApi: number;
+    withActiveApi?: number;
+  };
+  usage: {
+    totalCalls: number;
+    todayCalls: number;
   };
   topUsers: Array<{
     userId: string;
     userName: string;
     userEmail: string;
+    provider?: string;
     usageCount: number;
     dailyUsage: number;
   }>;

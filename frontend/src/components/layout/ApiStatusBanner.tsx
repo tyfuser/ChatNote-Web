@@ -3,7 +3,7 @@ import { useApiStatus } from '../../hooks/useApiStatus';
 import toast from 'react-hot-toast';
 
 export default function ApiStatusBanner() {
-  const { apiStatus, isNearLimit, isExhausted, requestSwitch, refreshStatus, usagePercentage } = useApiStatus();
+  const { apiStatus, isNearLimit, isExhausted, requestSwitch, usagePercentage } = useApiStatus();
   const [dismissed, setDismissed] = useState(false);
   const [isSwitching, setIsSwitching] = useState(false);
 
