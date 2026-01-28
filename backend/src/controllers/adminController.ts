@@ -5,8 +5,7 @@ import { execSync } from 'child_process';
 import { prisma } from '../config/database.js';
 import { 
   validateAdminCredentials, 
-  generateAdminToken,
-  AdminAuthenticatedRequest 
+  generateAdminToken
 } from '../middlewares/adminAuth.js';
 
 // ============================================================
@@ -59,7 +58,7 @@ export const login = async (req: Request, res: Response): Promise<void> => {
 // Get Dashboard Stats
 // ============================================================
 
-export const getStats = async (req: Request, res: Response): Promise<void> => {
+export const getStats = async (_req: Request, res: Response): Promise<void> => {
   try {
     const now = new Date();
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -372,7 +371,7 @@ export const updateUser = async (req: Request, res: Response): Promise<void> => 
 // Get Server Status
 // ============================================================
 
-export const getServerStatus = async (req: Request, res: Response): Promise<void> => {
+export const getServerStatus = async (_req: Request, res: Response): Promise<void> => {
   try {
     const uptime = process.uptime();
     const memoryUsage = process.memoryUsage();
@@ -761,7 +760,7 @@ export const createApiKey = async (req: Request, res: Response): Promise<void> =
  * 获取 API 密钥池中的厂商及其支持的模型
  * GET /admin/api-keys/providers
  */
-export const getApiKeyProviders = async (req: Request, res: Response): Promise<void> => {
+export const getApiKeyProviders = async (_req: Request, res: Response): Promise<void> => {
   try {
     // 获取所有活跃的 API 密钥，按厂商分组
     const keys = await prisma.apiKeyPool.findMany({
@@ -972,7 +971,7 @@ export const deleteApiKey = async (req: Request, res: Response): Promise<void> =
 // API Usage Statistics
 // ============================================================
 
-export const getApiUsageStats = async (req: Request, res: Response): Promise<void> => {
+export const getApiUsageStats = async (_req: Request, res: Response): Promise<void> => {
   try {
     // Get overall stats by provider
     const keysByProvider = await prisma.apiKeyPool.groupBy({
@@ -1072,7 +1071,6 @@ export const getApiUsageStats = async (req: Request, res: Response): Promise<voi
 import {
   validateApiKey as validateApiKeyService,
   validateApiKeyWithProvider,
-  validateApiKeysBatch,
   detectProvider,
   generateKeyPrefix,
   getDefaultLimits,
@@ -1374,7 +1372,6 @@ export const getApiKeyDetails = async (req: Request, res: Response): Promise<voi
     
     // 计算统计信息
     const totalDailyUsage = key.assignments.reduce((sum, a) => sum + a.dailyUsage, 0);
-    const totalUsageCount = key.assignments.reduce((sum, a) => sum + a.usageCount, 0);
     const activeAssignments = key.assignments.filter(a => a.isActive);
     const inactiveAssignments = key.assignments.filter(a => !a.isActive);
     
@@ -1859,10 +1856,6 @@ export const getCardDetails = async (req: Request, res: Response): Promise<void>
             tag: true,
           },
         },
-        reviews: {
-          orderBy: { reviewedAt: 'desc' },
-          take: 10,
-        },
       },
     });
     
@@ -2328,7 +2321,7 @@ export const deleteDocumentTask = async (req: Request, res: Response): Promise<v
  * 获取各类数据的统计数量
  * GET /admin/data/counts
  */
-export const getDataCounts = async (req: Request, res: Response): Promise<void> => {
+export const getDataCounts = async (_req: Request, res: Response): Promise<void> => {
   try {
     const [
       conversations,

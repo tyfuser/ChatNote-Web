@@ -25,34 +25,23 @@ export interface ApiKeyValidationResult {
   rawResponse?: unknown;
 }
 
-// 厂商特征模式
-const PROVIDER_PATTERNS: { provider: ApiProvider; patterns: RegExp[]; prefixes: string[] }[] = [
-  {
-    provider: 'openai',
-    patterns: [/^sk-[a-zA-Z0-9]{48,}$/, /^sk-proj-[a-zA-Z0-9\-_]{48,}$/],
-    prefixes: ['sk-', 'sk-proj-'],
-  },
-  {
-    provider: 'anthropic',
-    patterns: [/^sk-ant-[a-zA-Z0-9\-]{80,}$/],
-    prefixes: ['sk-ant-'],
-  },
-  {
-    provider: 'google',
-    patterns: [/^AIza[a-zA-Z0-9\-_]{35}$/],
-    prefixes: ['AIza'],
-  },
-  {
-    provider: 'deepseek',
-    patterns: [/^sk-[a-f0-9]{32}$/],
-    prefixes: ['sk-'],
-  },
-  {
-    provider: 'openrouter',
-    patterns: [/^sk-or-[a-zA-Z0-9\-]{40,}$/],
-    prefixes: ['sk-or-'],
-  },
-];
+// API 响应类型定义
+interface ApiErrorResponse {
+  error?: { message?: string };
+  message?: string;
+}
+
+interface ModelsListResponse {
+  data?: Array<{ id: string }>;
+  models?: GoogleModelInfo[];
+}
+
+interface OpenRouterAuthResponse {
+  data?: {
+    limit_remaining?: number;
+    usage?: number;
+  };
+}
 
 /**
  * 根据密钥格式自动识别厂商
@@ -206,16 +195,16 @@ async function validateGoogleApiKey(apiKey: string): Promise<ApiKeyValidationRes
     );
     
     if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
+      const errorData = await response.json().catch(() => ({})) as ApiErrorResponse;
       return {
         isValid: false,
         provider: 'google',
         keyPrefix,
-        error: error.error?.message || `HTTP ${response.status}`,
+        error: errorData.error?.message || `HTTP ${response.status}`,
       };
     }
     
-    const data = await response.json();
+    const data = await response.json() as ModelsListResponse;
     const rawModels: GoogleModelInfo[] = data.models || [];
     
     // 处理模型信息，移除 "models/" 前缀
@@ -243,7 +232,7 @@ async function validateGoogleApiKey(apiKey: string): Promise<ApiKeyValidationRes
       defaultModel,
       quotaInfo: getDefaultLimits('google'),
       rawResponse: {
-        ...data,
+        models: data.models,
         // 附加处理后的模型详情，供前端展示
         modelDetails: textModels.map(m => ({
           name: m.name,
@@ -266,7 +255,7 @@ async function validateGoogleApiKey(apiKey: string): Promise<ApiKeyValidationRes
 /**
  * 从模型列表中选择最佳的聊天模型（通用函数）
  */
-function selectBestChatModel(models: string[], provider: string): string {
+function selectBestChatModel(models: string[], _provider: string): string {
   if (models.length === 0) {
     return '';
   }
@@ -318,16 +307,16 @@ async function validateOpenAIApiKey(apiKey: string): Promise<ApiKeyValidationRes
     });
     
     if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
+      const errorData = await response.json().catch(() => ({})) as ApiErrorResponse;
       return {
         isValid: false,
         provider: 'openai',
         keyPrefix,
-        error: error.error?.message || `HTTP ${response.status}`,
+        error: errorData.error?.message || `HTTP ${response.status}`,
       };
     }
     
-    const data = await response.json();
+    const data = await response.json() as ModelsListResponse;
     const allModels: string[] = data.data?.map((m: { id: string }) => m.id) || [];
     
     // 筛选出 GPT 系列和 o1/o3 系列模型
@@ -346,7 +335,7 @@ async function validateOpenAIApiKey(apiKey: string): Promise<ApiKeyValidationRes
       defaultModel,
       quotaInfo: getDefaultLimits('openai'),
       rawResponse: {
-        ...data,
+        data: data.data,
         modelDetails: chatModels.map(m => ({ name: m })),
       },
     };
@@ -378,10 +367,10 @@ async function validateAnthropicApiKey(apiKey: string): Promise<ApiKeyValidation
     });
     
     let models: string[] = [];
-    let rawResponse: unknown = null;
+    let rawResponse: ModelsListResponse | null = null;
     
     if (modelsResponse.ok) {
-      const modelsData = await modelsResponse.json();
+      const modelsData = await modelsResponse.json() as ModelsListResponse;
       rawResponse = modelsData;
       models = modelsData.data?.map((m: { id: string }) => m.id) || [];
     }
@@ -403,12 +392,12 @@ async function validateAnthropicApiKey(apiKey: string): Promise<ApiKeyValidation
       });
       
       if (verifyResponse.status === 401 || verifyResponse.status === 403) {
-        const error = await verifyResponse.json().catch(() => ({}));
+        const errorData = await verifyResponse.json().catch(() => ({})) as ApiErrorResponse;
         return {
           isValid: false,
           provider: 'anthropic',
           keyPrefix,
-          error: error.error?.message || 'Invalid API key',
+          error: errorData.error?.message || 'Invalid API key',
         };
       }
       
@@ -462,16 +451,16 @@ async function validateDeepSeekApiKey(apiKey: string): Promise<ApiKeyValidationR
     });
     
     if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
+      const errorData = await response.json().catch(() => ({})) as ApiErrorResponse;
       return {
         isValid: false,
         provider: 'deepseek',
         keyPrefix,
-        error: error.error?.message || `HTTP ${response.status}`,
+        error: errorData.error?.message || `HTTP ${response.status}`,
       };
     }
     
-    const data = await response.json();
+    const data = await response.json() as ModelsListResponse;
     const models: string[] = data.data?.map((m: { id: string }) => m.id) || [];
     
     // 从实时获取的模型中选择默认模型
@@ -485,7 +474,7 @@ async function validateDeepSeekApiKey(apiKey: string): Promise<ApiKeyValidationR
       defaultModel,
       quotaInfo: getDefaultLimits('deepseek'),
       rawResponse: {
-        ...data,
+        data: data.data,
         modelDetails: models.map(m => ({ name: m })),
       },
     };
@@ -524,11 +513,11 @@ async function validateOpenRouterApiKey(apiKey: string): Promise<ApiKeyValidatio
       };
     }
     
-    const authData = await authResponse.json();
+    const authData = await authResponse.json() as OpenRouterAuthResponse;
     
     // 获取可用模型列表
     let models: string[] = [];
-    let modelsData: unknown = null;
+    let modelsData: ModelsListResponse | null = null;
     
     try {
       const modelsResponse = await fetch('https://openrouter.ai/api/v1/models', {
@@ -540,9 +529,9 @@ async function validateOpenRouterApiKey(apiKey: string): Promise<ApiKeyValidatio
       });
       
       if (modelsResponse.ok) {
-        modelsData = await modelsResponse.json();
+        modelsData = await modelsResponse.json() as ModelsListResponse;
         // OpenRouter 返回的模型格式为 { data: [{ id: string, ... }] }
-        models = (modelsData as { data?: Array<{ id: string }> }).data?.map(m => m.id) || [];
+        models = modelsData.data?.map(m => m.id) || [];
       }
     } catch {
       // 模型列表获取失败不影响密钥验证
@@ -595,16 +584,16 @@ async function validateQwenApiKey(apiKey: string): Promise<ApiKeyValidationResul
     });
     
     if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
+      const errorData = await response.json().catch(() => ({})) as ApiErrorResponse;
       return {
         isValid: false,
         provider: 'qwen',
         keyPrefix,
-        error: error.error?.message || error.message || `HTTP ${response.status}`,
+        error: errorData.error?.message || errorData.message || `HTTP ${response.status}`,
       };
     }
     
-    const data = await response.json();
+    const data = await response.json() as ModelsListResponse;
     const models: string[] = data.data?.map((m: { id: string }) => m.id) || [];
     
     // 过滤出对话相关的模型（排除 embedding、audio 等）
@@ -626,7 +615,7 @@ async function validateQwenApiKey(apiKey: string): Promise<ApiKeyValidationResul
       defaultModel,
       quotaInfo: getDefaultLimits('qwen'),
       rawResponse: {
-        ...data,
+        data: data.data,
         modelDetails: (chatModels.length > 0 ? chatModels : models).map(m => ({ name: m })),
       },
     };

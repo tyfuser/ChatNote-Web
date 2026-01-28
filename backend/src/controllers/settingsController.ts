@@ -155,14 +155,12 @@ export const fetchModels = asyncHandler(async (req: Request, res: Response) => {
   // 用户使用自己的密钥时不受模型限制
   const shouldApplyModelRestriction = !useOwnKey && user.isBetaUser;
 
-  // 确定使用的 API 密钥
-  let apiKeyToUse = apiKey;
+  // 确定使用的 API 密钥和厂商
   let providerToUse = provider;
   
   // 如果是内测用户且请求使用分配的密钥
   if (useBetaKey && user.isBetaUser && user.apiAssignments.length > 0) {
     const assignment = user.apiAssignments[0];
-    apiKeyToUse = assignment.apiKey.apiKey;
     providerToUse = providerToUse || assignment.apiKey.provider;
     
     // 如果有 supportedModels，直接使用（更快）
