@@ -27,7 +27,11 @@ export const updateAISettingsValidation = [
 export const getAISettings = asyncHandler(async (req: Request, res: Response) => {
   const user = await prisma.user.findUnique({
     where: { id: req.user!.id },
-    select: { aiSettings: true },
+    select: { 
+      aiSettings: true,
+      isBetaUser: true,
+      allowedModels: true,
+    },
   });
 
   if (!user) {
@@ -40,7 +44,12 @@ export const getAISettings = asyncHandler(async (req: Request, res: Response) =>
     settings.apiKey = maskApiKey(settings.apiKey);
   }
 
-  sendSuccess(res, settings || {});
+  // 返回用户的模型限制和内测状态
+  sendSuccess(res, {
+    ...(settings || {}),
+    isBetaUser: user.isBetaUser,
+    allowedModels: user.allowedModels || [],
+  });
 });
 
 /**
@@ -118,9 +127,59 @@ export const deleteAISettings = asyncHandler(async (req: Request, res: Response)
  * POST /api/settings/ai/models
  */
 export const fetchModels = asyncHandler(async (req: Request, res: Response) => {
-  const { provider, apiKey, baseUrl } = req.body;
+  const { provider, apiKey, baseUrl, useBetaKey, useOwnKey } = req.body;
+  const userId = req.user!.id;
 
-  if (!provider || !apiKey) {
+  // 获取用户信息
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { 
+      aiSettings: true,
+      isBetaUser: true,
+      allowedModels: true,
+      apiAssignments: {
+        where: { isActive: true },
+        include: {
+          apiKey: {
+            select: { apiKey: true, provider: true, supportedModels: true },
+          },
+        },
+      },
+    },
+  });
+
+  if (!user) {
+    return sendError(res, '用户不存在', 404);
+  }
+
+  // 用户使用自己的密钥时不受模型限制
+  const shouldApplyModelRestriction = !useOwnKey && user.isBetaUser;
+
+  // 确定使用的 API 密钥
+  let apiKeyToUse = apiKey;
+  let providerToUse = provider;
+  
+  // 如果是内测用户且请求使用分配的密钥
+  if (useBetaKey && user.isBetaUser && user.apiAssignments.length > 0) {
+    const assignment = user.apiAssignments[0];
+    apiKeyToUse = assignment.apiKey.apiKey;
+    providerToUse = providerToUse || assignment.apiKey.provider;
+    
+    // 如果有 supportedModels，直接使用（更快）
+    if (assignment.apiKey.supportedModels && assignment.apiKey.supportedModels.length > 0) {
+      let models = assignment.apiKey.supportedModels.map((id: string) => ({
+        id,
+        name: formatModelName(id),
+      }));
+      
+      // 应用用户的模型限制（仅当使用分配的密钥时）
+      if (shouldApplyModelRestriction && user.allowedModels && user.allowedModels.length > 0) {
+        models = models.filter((m: { id: string }) => user.allowedModels.includes(m.id));
+      }
+      
+      return sendSuccess(res, { models });
+    }
+  } else if (!provider || !apiKey) {
     return sendError(res, '请提供 provider 和 apiKey', 400);
   }
 
@@ -265,6 +324,11 @@ export const fetchModels = asyncHandler(async (req: Request, res: Response) => {
       }
     } else {
       return sendError(res, '不支持的 provider', 400);
+    }
+
+    // 应用用户的模型限制（仅当使用分配的密钥时）
+    if (shouldApplyModelRestriction && user.allowedModels && user.allowedModels.length > 0) {
+      models = models.filter(m => user.allowedModels.includes(m.id));
     }
 
     sendSuccess(res, { models });

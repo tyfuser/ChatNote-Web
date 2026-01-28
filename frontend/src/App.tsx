@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { useAuthStore } from './stores/authStore';
+import { useAdminStore } from './stores/adminStore';
 
 // Layout
 import MainLayout from './components/layout/MainLayout';
@@ -24,6 +25,10 @@ import AuthCallback from './pages/AuthCallback';
 import Settings from './pages/Settings';
 import Tutorial from './pages/Tutorial';
 
+// Admin Pages
+import AdminLogin from './pages/AdminLogin';
+import AdminDashboard from './pages/AdminDashboard';
+
 // Protected Route Component
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading, isInitialized } = useAuthStore();
@@ -39,6 +44,21 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   
   if (!isAuthenticated) {
     return <Navigate to="/auth" replace />;
+  }
+  
+  return <>{children}</>;
+}
+
+// Admin Protected Route Component
+function AdminProtectedRoute({ children }: { children: React.ReactNode }) {
+  const { isAuthenticated, initialize } = useAdminStore();
+  
+  useEffect(() => {
+    initialize();
+  }, [initialize]);
+  
+  if (!isAuthenticated) {
+    return <Navigate to="/admin" replace />;
   }
   
   return <>{children}</>;
@@ -60,6 +80,17 @@ function App() {
         <Route path="/auth" element={<Auth />} />
         <Route path="/auth/callback" element={<AuthCallback />} />
       </Route>
+      
+      {/* Admin routes */}
+      <Route path="/admin" element={<AdminLogin />} />
+      <Route
+        path="/admin/dashboard"
+        element={
+          <AdminProtectedRoute>
+            <AdminDashboard />
+          </AdminProtectedRoute>
+        }
+      />
       
       {/* Protected routes */}
       <Route

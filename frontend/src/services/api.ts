@@ -49,7 +49,7 @@ api.interceptors.response.use(
 // ============================================================
 
 export const authApi = {
-  register: (data: { email: string; password: string; name: string }) =>
+  register: (data: { email: string; password: string; name: string; inviteCode?: string }) =>
     api.post('/auth/register', data),
   
   login: (data: { email: string; password: string }) =>
@@ -61,6 +61,10 @@ export const authApi = {
     api.put('/auth/me', data),
   
   refresh: () => api.post('/auth/refresh'),
+  
+  getApiStatus: () => api.get('/auth/api-status'),
+  
+  requestApiSwitch: () => api.post('/auth/switch-api'),
 };
 
 // ============================================================
@@ -374,8 +378,10 @@ export const settingsApi = {
   
   fetchModels: (data: {
     provider: string;
-    apiKey: string;
+    apiKey?: string;
     baseUrl?: string;
+    useBetaKey?: boolean;  // 内测用户使用分配的密钥
+    useOwnKey?: boolean;   // 用户使用自己的密钥（不受模型限制）
   }) => api.post('/settings/ai/models', data),
   
   deleteAISettings: () => api.delete('/settings/ai'),
@@ -755,4 +761,523 @@ export const documentApi = {
     // Return cleanup function
     return () => eventSource.close();
   },
+};
+
+// ============================================================
+// Admin API
+// ============================================================
+
+// Create a separate axios instance for admin API
+const adminApiInstance = axios.create({
+  baseURL: API_BASE_URL,
+  timeout: 30000,
+  headers: {
+    'Content-Type': 'application/json',
+  },
+});
+
+// Admin request interceptor - add admin token
+adminApiInstance.interceptors.request.use(
+  (config) => {
+    const token = localStorage.getItem('admin_token');
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+    return config;
+  },
+  (error) => Promise.reject(error)
+);
+
+// Admin response interceptor
+adminApiInstance.interceptors.response.use(
+  (response) => response,
+  (error: AxiosError<ApiResponse<unknown>>) => {
+    if (error.response?.status === 401) {
+      localStorage.removeItem('admin_token');
+      if (window.location.pathname.startsWith('/admin') && window.location.pathname !== '/admin') {
+        window.location.href = '/admin';
+      }
+    }
+    const message = error.response?.data?.error || error.message || '请求失败';
+    return Promise.reject(new Error(message));
+  }
+);
+
+export interface AdminStats {
+  users: {
+    total: number;
+    today: number;
+    thisWeek: number;
+    thisMonth: number;
+    active: number;
+  };
+  content: {
+    conversations: number;
+    messages: number;
+    cards: number;
+    documentTasks: number;
+    categories: number;
+    posts: number;
+    generatedNotes: number;
+  };
+  recent: {
+    conversations: number;
+    cards: number;
+    posts: number;
+  };
+}
+
+export interface AdminUser {
+  id: string;
+  email: string;
+  name: string;
+  avatar: string | null;
+  createdAt: string;
+  lastSyncAt: string | null;
+  isBetaUser: boolean;
+  allowedModels: string[];
+  inviteCode?: string;
+  inviteCodeAllowedModels?: string[];
+  activeApiKey?: {
+    keyPrefix: string;
+    provider: string;
+    supportedModels?: string[];
+  } | null;
+  stats: {
+    conversations: number;
+    cards: number;
+    categories: number;
+    posts: number;
+  };
+}
+
+export interface ServerStatus {
+  server: {
+    nodeVersion: string;
+    platform: string;
+    arch: string;
+    uptime: number;
+    uptimeFormatted: string;
+  };
+  memory: {
+    total: string;
+    used: string;
+    free: string;
+    usagePercent: string;
+    process: {
+      heapTotal: string;
+      heapUsed: string;
+      rss: string;
+      external: string;
+    };
+  };
+  disk: Array<{
+    path: string;
+    total: string;
+    used: string;
+    free: string;
+    usagePercent: string;
+  }>;
+  cpu: {
+    cores: number;
+    model: string;
+    loadAverage: {
+      '1min': string;
+      '5min': string;
+      '15min': string;
+    };
+    usage: {
+      user: number;
+      system: number;
+    };
+  };
+  database: {
+    status: string;
+  };
+  timestamp: string;
+}
+
+// Invite Code types
+export interface InviteCode {
+  id: string;
+  code: string;
+  description: string | null;
+  maxUses: number;
+  usedCount: number;
+  isActive: boolean;
+  expiresAt: string | null;
+  createdAt: string;
+  usersCount?: number;
+  allowedModels: string[];
+}
+
+// API Key Pool types
+export interface ApiKeyPoolItem {
+  id: string;
+  provider: string;
+  providerName?: string;
+  apiKey: string; // masked
+  keyPrefix?: string;
+  description: string | null;
+  dailyLimit: number;
+  totalLimit: number | null;
+  rpmLimit?: number;
+  tpmLimit?: number;
+  totalUsage: number;
+  totalTokens?: number;
+  isActive: boolean;
+  isExhausted: boolean;
+  isValid?: boolean;
+  validationError?: string;
+  lastValidatedAt?: string;
+  supportedModels?: string[];
+  defaultModel?: string;
+  createdAt: string;
+  updatedAt: string;
+  assignmentsCount: number;
+  currentDailyUsage: number;
+  activeAssignments: Array<{
+    userId: string;
+    userName: string;
+    userEmail: string;
+    usageCount: number;
+    dailyUsage: number;
+  }>;
+}
+
+// Batch import result
+export interface BatchImportResult {
+  summary: {
+    total: number;
+    success: number;
+    duplicate: number;
+    invalid: number;
+    error: number;
+  };
+  results: Array<{
+    key: string;
+    keyPrefix: string;
+    provider: string;
+    providerName: string;
+    status: 'success' | 'duplicate' | 'invalid' | 'error';
+    error?: string;
+    id?: string;
+  }>;
+}
+
+// API Key validation result
+export interface ApiKeyValidationResult {
+  isValid: boolean;
+  provider: string;
+  providerName: string;
+  keyPrefix: string;
+  error?: string;
+  quotaInfo?: {
+    dailyLimit?: number;
+    remainingQuota?: number;
+    usedQuota?: number;
+  };
+  supportedModels?: string[];
+  defaultModel?: string;
+}
+
+// API Usage Stats
+export interface ApiUsageStats {
+  keys: {
+    total: number;
+    active: number;
+    exhausted: number;
+    invalid?: number;
+    byProvider?: Array<{ provider: string; count: number }>;
+  };
+  assignments: {
+    total: number;
+    active: number;
+  };
+  users: {
+    betaTotal: number;
+    withActiveApi: number;
+  };
+  topUsers: Array<{
+    userId: string;
+    userName: string;
+    userEmail: string;
+    usageCount: number;
+    dailyUsage: number;
+  }>;
+}
+
+// ============================================================
+// Data Management Types
+// ============================================================
+
+// Pagination response
+export interface PaginationInfo {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
+
+// User summary (used in data items)
+export interface UserSummary {
+  id: string;
+  name: string;
+  email: string;
+}
+
+// Category summary
+export interface CategorySummary {
+  id: string;
+  name: string;
+}
+
+// Conversation
+export interface AdminConversation {
+  id: string;
+  externalId?: string;
+  platform: string;
+  title: string;
+  note?: string;
+  annotation?: string;
+  isMeaningful: boolean;
+  userId: string;
+  user: UserSummary;
+  categoryId?: string;
+  category?: CategorySummary;
+  messageCount: number;
+  createdAt: string;
+  updatedAt: string;
+  syncedAt?: string;
+}
+
+// Message
+export interface AdminMessage {
+  id: string;
+  role: string;
+  content: string;
+  conversationId: string;
+  conversation?: {
+    id: string;
+    title: string;
+    user: UserSummary;
+  };
+  timestamp: string;
+  parts?: unknown;
+  isExcluded: boolean;
+}
+
+// Knowledge Card
+export interface AdminCard {
+  id: string;
+  front: string;
+  back: string;
+  userId: string;
+  user: UserSummary;
+  categoryId?: string;
+  category?: CategorySummary;
+  folder?: { id: string; name: string };
+  folderId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// Generated Note
+export interface AdminGeneratedNote {
+  id: string;
+  title?: string;
+  content: string;
+  format: string;
+  userId: string;
+  user: UserSummary;
+  categoryId?: string;
+  category?: CategorySummary;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// Post
+export interface AdminPost {
+  id: string;
+  title: string;
+  content?: string;
+  isPublic: boolean;
+  allowFork: boolean;
+  viewCount: number;
+  likeCount: number;
+  forkCount: number;
+  userId: string;
+  user: UserSummary;
+  commentCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// Document Task
+export interface AdminDocumentTask {
+  id: string;
+  fileName: string;
+  fileType: string;
+  fileSize: number;
+  filePath?: string;
+  status: string;
+  progress: number;
+  error?: string;
+  result?: unknown;
+  userId: string;
+  user: UserSummary;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// Data counts
+export interface DataCounts {
+  conversations: number;
+  messages: number;
+  cards: number;
+  generatedNotes: number;
+  posts: number;
+  documentTasks: number;
+  categories: number;
+  shares: number;
+}
+
+export const adminApi = {
+  login: (username: string, password: string) =>
+    adminApiInstance.post('/admin/login', { username, password }),
+  
+  getStats: () =>
+    adminApiInstance.get<ApiResponse<AdminStats>>('/admin/stats'),
+  
+  getUsers: (params?: { page?: number; limit?: number; search?: string }) =>
+    adminApiInstance.get<ApiResponse<{ users: AdminUser[]; pagination: { page: number; limit: number; total: number; totalPages: number } }>>('/admin/users', { params }),
+  
+  deleteUser: (id: string) =>
+    adminApiInstance.delete<ApiResponse<{ deletedUser: { id: string; email: string; name: string; isBetaUser: boolean }; releasedApiKeys: number }>>(`/admin/users/${id}`),
+  
+  updateUser: (id: string, data: { allowedModels?: string[]; isBetaUser?: boolean }) =>
+    adminApiInstance.put<ApiResponse<{ id: string; email: string; name: string; isBetaUser: boolean; allowedModels: string[] }>>(`/admin/users/${id}`, data),
+  
+  getServerStatus: () =>
+    adminApiInstance.get<ApiResponse<ServerStatus>>('/admin/server'),
+  
+  // Invite Codes
+  createInviteCode: (data: { code?: string; description?: string; maxUses?: number; expiresAt?: string; allowedModels?: string[] }) =>
+    adminApiInstance.post<ApiResponse<InviteCode>>('/admin/invite-codes', data),
+  
+  getInviteCodes: (params?: { page?: number; limit?: number }) =>
+    adminApiInstance.get<ApiResponse<{ codes: InviteCode[]; pagination: { page: number; limit: number; total: number; totalPages: number } }>>('/admin/invite-codes', { params }),
+  
+  updateInviteCode: (id: string, data: { description?: string; maxUses?: number; isActive?: boolean; expiresAt?: string | null; allowedModels?: string[] }) =>
+    adminApiInstance.put<ApiResponse<InviteCode>>(`/admin/invite-codes/${id}`, data),
+  
+  deleteInviteCode: (id: string) =>
+    adminApiInstance.delete(`/admin/invite-codes/${id}`),
+  
+  // API Keys
+  createApiKey: (data: { apiKey: string; provider?: string; description?: string; dailyLimit?: number; totalLimit?: number }) =>
+    adminApiInstance.post<ApiResponse<ApiKeyPoolItem>>('/admin/api-keys', data),
+  
+  getApiKeys: (params?: { page?: number; limit?: number }) =>
+    adminApiInstance.get<ApiResponse<{ keys: ApiKeyPoolItem[]; pagination: { page: number; limit: number; total: number; totalPages: number } }>>('/admin/api-keys', { params }),
+  
+  getApiKeyProviders: () =>
+    adminApiInstance.get<ApiResponse<{ providers: Array<{ provider: string; providerName: string; models: string[] }> }>>('/admin/api-keys/providers'),
+  
+  updateApiKey: (id: string, data: { description?: string; dailyLimit?: number; totalLimit?: number; isActive?: boolean; isExhausted?: boolean; defaultModel?: string }) =>
+    adminApiInstance.put<ApiResponse<ApiKeyPoolItem>>(`/admin/api-keys/${id}`, data),
+  
+  deleteApiKey: (id: string) =>
+    adminApiInstance.delete(`/admin/api-keys/${id}`),
+  
+  getApiUsageStats: () =>
+    adminApiInstance.get<ApiResponse<ApiUsageStats>>('/admin/api-usage'),
+  
+  // Batch import & validation
+  batchImportApiKeys: (data: { keys: string | string[]; validateFirst?: boolean; dailyLimit?: number; provider?: string }) =>
+    adminApiInstance.post<ApiResponse<BatchImportResult>>('/admin/api-keys/batch', data),
+  
+  validateApiKey: (apiKey: string) =>
+    adminApiInstance.post<ApiResponse<ApiKeyValidationResult>>('/admin/api-keys/validate', { apiKey }),
+  
+  revalidateApiKey: (id: string) =>
+    adminApiInstance.post<ApiResponse<ApiKeyPoolItem>>(`/admin/api-keys/${id}/revalidate`),
+  
+  getApiKeyDetails: (id: string) =>
+    adminApiInstance.get<ApiResponse<ApiKeyPoolItem & { assignments: { total: number; active: number; list: Array<unknown> } }>>(`/admin/api-keys/${id}/details`),
+  
+  // ============================================================
+  // Data Management APIs
+  // ============================================================
+  
+  // Data counts
+  getDataCounts: () =>
+    adminApiInstance.get<ApiResponse<DataCounts>>('/admin/data/counts'),
+  
+  // Batch delete
+  batchDeleteData: (type: string, ids: string[]) =>
+    adminApiInstance.delete<ApiResponse<{ deletedCount: number }>>('/admin/data/batch', { data: { type, ids } }),
+  
+  // Conversations
+  getConversations: (params?: { page?: number; limit?: number; search?: string; platform?: string; userId?: string }) =>
+    adminApiInstance.get<ApiResponse<{ conversations: AdminConversation[]; pagination: PaginationInfo }>>('/admin/data/conversations', { params }),
+  
+  getConversationDetails: (id: string) =>
+    adminApiInstance.get<ApiResponse<AdminConversation & { messages: AdminMessage[]; tags: Array<{ tag: { id: string; name: string } }> }>>(`/admin/data/conversations/${id}`),
+  
+  updateConversation: (id: string, data: { title?: string; note?: string; annotation?: string; isMeaningful?: boolean; platform?: string; categoryId?: string }) =>
+    adminApiInstance.put<ApiResponse<AdminConversation>>(`/admin/data/conversations/${id}`, data),
+  
+  deleteConversation: (id: string) =>
+    adminApiInstance.delete(`/admin/data/conversations/${id}`),
+  
+  // Messages
+  getMessages: (params?: { page?: number; limit?: number; search?: string; conversationId?: string; role?: string }) =>
+    adminApiInstance.get<ApiResponse<{ messages: AdminMessage[]; pagination: PaginationInfo }>>('/admin/data/messages', { params }),
+  
+  updateMessage: (id: string, data: { content?: string; isExcluded?: boolean }) =>
+    adminApiInstance.put<ApiResponse<AdminMessage>>(`/admin/data/messages/${id}`, data),
+  
+  deleteMessage: (id: string) =>
+    adminApiInstance.delete(`/admin/data/messages/${id}`),
+  
+  // Knowledge Cards
+  getCards: (params?: { page?: number; limit?: number; search?: string; userId?: string }) =>
+    adminApiInstance.get<ApiResponse<{ cards: AdminCard[]; pagination: PaginationInfo }>>('/admin/data/cards', { params }),
+  
+  getCardDetails: (id: string) =>
+    adminApiInstance.get<ApiResponse<AdminCard & { tags: Array<{ tag: { id: string; name: string } }>; reviews: Array<unknown> }>>(`/admin/data/cards/${id}`),
+  
+  updateCard: (id: string, data: { front?: string; back?: string; categoryId?: string; folderId?: string }) =>
+    adminApiInstance.put<ApiResponse<AdminCard>>(`/admin/data/cards/${id}`, data),
+  
+  deleteCard: (id: string) =>
+    adminApiInstance.delete(`/admin/data/cards/${id}`),
+  
+  // Generated Notes
+  getGeneratedNotes: (params?: { page?: number; limit?: number; search?: string; userId?: string }) =>
+    adminApiInstance.get<ApiResponse<{ notes: AdminGeneratedNote[]; pagination: PaginationInfo }>>('/admin/data/generated-notes', { params }),
+  
+  updateGeneratedNote: (id: string, data: { title?: string; content?: string; categoryId?: string }) =>
+    adminApiInstance.put<ApiResponse<AdminGeneratedNote>>(`/admin/data/generated-notes/${id}`, data),
+  
+  deleteGeneratedNote: (id: string) =>
+    adminApiInstance.delete(`/admin/data/generated-notes/${id}`),
+  
+  // Posts
+  getPosts: (params?: { page?: number; limit?: number; search?: string; userId?: string; status?: string }) =>
+    adminApiInstance.get<ApiResponse<{ posts: AdminPost[]; pagination: PaginationInfo }>>('/admin/data/posts', { params }),
+  
+  updatePost: (id: string, data: { title?: string; content?: string; status?: string; isPublic?: boolean }) =>
+    adminApiInstance.put<ApiResponse<AdminPost>>(`/admin/data/posts/${id}`, data),
+  
+  deletePost: (id: string) =>
+    adminApiInstance.delete(`/admin/data/posts/${id}`),
+  
+  // Document Tasks
+  getDocumentTasks: (params?: { page?: number; limit?: number; status?: string; userId?: string }) =>
+    adminApiInstance.get<ApiResponse<{ tasks: AdminDocumentTask[]; pagination: PaginationInfo }>>('/admin/data/document-tasks', { params }),
+  
+  deleteDocumentTask: (id: string) =>
+    adminApiInstance.delete(`/admin/data/document-tasks/${id}`),
 };

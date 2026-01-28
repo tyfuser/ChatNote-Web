@@ -44,6 +44,12 @@ export const config = {
   
   // Redis
   redisUrl: process.env.REDIS_URL || '',
+  
+  // Admin
+  admin: {
+    username: process.env.ADMIN_USERNAME || 'admin',
+    password: process.env.ADMIN_PASSWORD || 'Tt86918229@',
+  },
 } as const;
 
 // Validate required environment variables

@@ -31,6 +31,13 @@ model User {
   // AI Settings (stored as JSON)
   aiSettings    Json?     // {provider, apiKey, baseUrl, selectedModel}
   
+  // Beta user fields
+  isBetaUser      Boolean   @default(false)
+  inviteCodeId    String?
+  inviteCode      InviteCode? @relation(fields: [inviteCodeId], references: [id])
+  apiAssignments  ApiKeyAssignment[]
+  allowedModels   String[]    // 允许使用的模型列表（从内测码继承，可单独修改）
+  
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
   
@@ -54,6 +61,7 @@ model User {
   lastSyncAt    DateTime?
   
   @@index([email])
+  @@index([inviteCodeId])
 }
 
 // ============================================================
@@ -658,4 +666,95 @@ model DocumentTask {
   @@index([userId])
   @@index([status])
   @@index([createdAt])
+}
+
+// ============================================================
+// Beta System (内测系统)
+// ============================================================
+
+// 内测码
+model InviteCode {
+  id          String    @id @default(cuid())
+  code        String    @unique
+  description String?
+  maxUses     Int       @default(1)
+  usedCount   Int       @default(0)
+  isActive    Boolean   @default(true)
+  expiresAt   DateTime?
+  createdAt   DateTime  @default(now())
+  
+  // 模型限制（为空表示不限制，可使用分配的 API 密钥支持的所有模型）
+  allowedModels String[]  // 允许使用的模型列表
+  
+  users       User[]    // 使用此内测码注册的用户
+  
+  @@index([code])
+  @@index([isActive])
+}
+
+// API 密钥池
+model ApiKeyPool {
+  id            String    @id @default(cuid())
+  provider      String    @default("google")  // google, openai, anthropic, deepseek, etc.
+  apiKey        String
+  keyPrefix     String?                       // 密钥前缀用于显示（如 sk-...abc）
+  description   String?
+  
+  // 限制设置
+  dailyLimit    Int       @default(1500)      // 每日调用限制
+  totalLimit    Int?                          // 总限制（可选）
+  rpmLimit      Int?                          // 每分钟请求限制
+  tpmLimit      Int?                          // 每分钟 token 限制
+  
+  // 使用统计
+  totalUsage    Int       @default(0)         // 总使用次数
+  totalTokens   Int       @default(0)         // 总 token 使用量
+  
+  // 状态
+  isActive      Boolean   @default(true)
+  isExhausted   Boolean   @default(false)     // 额度是否耗尽
+  isValid       Boolean   @default(true)      // API 是否有效
+  
+  // 验证信息
+  lastValidatedAt DateTime?                   // 上次验证时间
+  validationError String?                     // 验证错误信息
+  quotaInfo       Json?                       // 原始额度信息 JSON
+  
+  // 支持的模型
+  supportedModels String[]                    // 支持的模型列表
+  defaultModel    String?                     // 默认模型
+  
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  assignments   ApiKeyAssignment[]
+  
+  @@index([provider])
+  @@index([isActive])
+  @@index([isExhausted])
+  @@index([isValid])
+}
+
+// API 密钥分配记录
+model ApiKeyAssignment {
+  id            String    @id @default(cuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  apiKeyId      String
+  apiKey        ApiKeyPool @relation(fields: [apiKeyId], references: [id], onDelete: Cascade)
+  
+  usageCount    Int       @default(0)         // 总使用次数
+  dailyUsage    Int       @default(0)         // 当日使用次数
+  lastUsedAt    DateTime?
+  lastResetAt   DateTime  @default(now())     // 每日重置时间
+  isActive      Boolean   @default(true)      // 是否当前使用中
+  switchedAt    DateTime?                     // 更换时间
+  switchReason  String?                       // 更换原因
+  
+  createdAt     DateTime  @default(now())
+  
+  @@unique([userId, apiKeyId])
+  @@index([userId])
+  @@index([apiKeyId])
+  @@index([isActive])
 }

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { EnvelopeIcon, LockClosedIcon, UserIcon } from '@heroicons/react/24/outline';
+import { EnvelopeIcon, LockClosedIcon, UserIcon, TicketIcon } from '@heroicons/react/24/outline';
 import toast from 'react-hot-toast';
 import { useAuthStore } from '../stores/authStore';
 
@@ -11,6 +11,8 @@ export default function Auth() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
+  const [inviteCode, setInviteCode] = useState('');
+  const [showInviteCode, setShowInviteCode] = useState(false);
   const { login, register, isLoading } = useAuthStore();
   
   const handleSubmit = async (e: React.FormEvent) => {
@@ -25,8 +27,12 @@ export default function Auth() {
           toast.error('请输入用户名');
           return;
         }
-        await register(email, password, name);
-        toast.success('注册成功');
+        const betaInfo = await register(email, password, name, inviteCode || undefined);
+        if (betaInfo?.isBetaUser) {
+          toast.success(betaInfo.message, { duration: 5000 });
+        } else {
+          toast.success('注册成功');
+        }
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '操作失败');
@@ -138,6 +144,40 @@ export default function Auth() {
             />
           </div>
         </div>
+        
+        {mode === 'register' && (
+          <div>
+            {!showInviteCode ? (
+              <button
+                type="button"
+                onClick={() => setShowInviteCode(true)}
+                className="text-sm text-primary-500 hover:text-primary-600 flex items-center gap-1"
+              >
+                <TicketIcon className="w-4 h-4" />
+                有内测码？点击输入
+              </button>
+            ) : (
+              <div>
+                <label className="block text-sm font-medium mb-2">
+                  内测码 <span className="text-surface-400 font-normal">(可选)</span>
+                </label>
+                <div className="relative">
+                  <TicketIcon className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-surface-400" />
+                  <input
+                    type="text"
+                    value={inviteCode}
+                    onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                    placeholder="输入内测码获取免费 API"
+                    className="input pl-12"
+                  />
+                </div>
+                <p className="text-xs text-surface-400 mt-1">
+                  内测用户可免费使用 AI 功能
+                </p>
+              </div>
+            )}
+          </div>
+        )}
         
         <button
           type="submit"

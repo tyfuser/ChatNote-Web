@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import passport from 'passport';
 import { authenticate, optionalAuth } from '../middlewares/auth.js';
+import { adminAuth } from '../middlewares/adminAuth.js';
 import { validate } from '../middlewares/validate.js';
 
 // Controllers
@@ -18,6 +19,7 @@ import * as syncController from '../controllers/syncController.js';
 import * as noteController from '../controllers/noteController.js';
 import * as settingsController from '../controllers/settingsController.js';
 import * as documentController from '../controllers/documentController.js';
+import * as adminController from '../controllers/adminController.js';
 
 const router = Router();
 
@@ -40,6 +42,8 @@ router.post(
 router.get('/auth/me', authenticate, authController.getMe);
 router.put('/auth/me', authenticate, authController.updateProfile);
 router.post('/auth/refresh', authenticate, authController.refreshToken);
+router.get('/auth/api-status', authenticate, authController.getApiStatus);
+router.post('/auth/switch-api', authenticate, authController.requestApiSwitch);
 
 // OAuth routes
 router.get(
@@ -426,5 +430,90 @@ router.get('/document/tasks/:id/stream', authenticate, documentController.stream
 router.post('/document/tasks/:id/cancel', authenticate, documentController.cancelTaskController);
 router.post('/document/tasks/:id/retry', authenticate, documentController.retryTask);
 router.delete('/document/tasks/:id', authenticate, documentController.deleteTask);
+
+// ============================================================
+// Admin Routes
+// ============================================================
+
+router.post(
+  '/admin/login',
+  validate(adminController.loginValidation),
+  adminController.login
+);
+
+router.get('/admin/stats', adminAuth, adminController.getStats);
+router.get('/admin/users', adminAuth, adminController.getUsers);
+router.put('/admin/users/:id', adminAuth, adminController.updateUser);
+router.delete('/admin/users/:id', adminAuth, adminController.deleteUser);
+router.get('/admin/server', adminAuth, adminController.getServerStatus);
+
+// Invite Code Management
+router.post(
+  '/admin/invite-codes',
+  adminAuth,
+  validate(adminController.createInviteCodeValidation),
+  adminController.createInviteCode
+);
+router.get('/admin/invite-codes', adminAuth, adminController.getInviteCodes);
+router.put('/admin/invite-codes/:id', adminAuth, adminController.updateInviteCode);
+router.delete('/admin/invite-codes/:id', adminAuth, adminController.deleteInviteCode);
+
+// API Key Pool Management
+router.post(
+  '/admin/api-keys',
+  adminAuth,
+  validate(adminController.createApiKeyValidation),
+  adminController.createApiKey
+);
+router.get('/admin/api-keys', adminAuth, adminController.getApiKeys);
+router.get('/admin/api-keys/providers', adminAuth, adminController.getApiKeyProviders);  // 获取厂商及模型列表
+router.put('/admin/api-keys/:id', adminAuth, adminController.updateApiKey);
+router.delete('/admin/api-keys/:id', adminAuth, adminController.deleteApiKey);
+router.get('/admin/api-usage', adminAuth, adminController.getApiUsageStats);
+
+// API Key Batch Import & Validation
+router.post('/admin/api-keys/batch', adminAuth, adminController.batchImportApiKeys);
+router.post('/admin/api-keys/validate', adminAuth, adminController.validateSingleApiKey);
+router.post('/admin/api-keys/:id/revalidate', adminAuth, adminController.revalidateApiKey);
+router.get('/admin/api-keys/:id/details', adminAuth, adminController.getApiKeyDetails);
+
+// ============================================================
+// Admin Data Management Routes
+// ============================================================
+
+// Data counts
+router.get('/admin/data/counts', adminAuth, adminController.getDataCounts);
+router.delete('/admin/data/batch', adminAuth, adminController.batchDeleteData);
+
+// Conversations
+router.get('/admin/data/conversations', adminAuth, adminController.getConversations);
+router.get('/admin/data/conversations/:id', adminAuth, adminController.getConversationDetails);
+router.put('/admin/data/conversations/:id', adminAuth, adminController.updateConversation);
+router.delete('/admin/data/conversations/:id', adminAuth, adminController.deleteConversation);
+
+// Messages
+router.get('/admin/data/messages', adminAuth, adminController.getMessages);
+router.put('/admin/data/messages/:id', adminAuth, adminController.updateMessage);
+router.delete('/admin/data/messages/:id', adminAuth, adminController.deleteMessage);
+
+// Knowledge Cards
+router.get('/admin/data/cards', adminAuth, adminController.getCards);
+router.get('/admin/data/cards/:id', adminAuth, adminController.getCardDetails);
+router.put('/admin/data/cards/:id', adminAuth, adminController.updateCard);
+router.delete('/admin/data/cards/:id', adminAuth, adminController.deleteCard);
+
+// Generated Notes
+router.get('/admin/data/generated-notes', adminAuth, adminController.getGeneratedNotes);
+router.put('/admin/data/generated-notes/:id', adminAuth, adminController.updateGeneratedNote);
+router.delete('/admin/data/generated-notes/:id', adminAuth, adminController.deleteGeneratedNote);
+
+// Posts
+router.get('/admin/data/posts', adminAuth, adminController.getPosts);
+router.put('/admin/data/posts/:id', adminAuth, adminController.updatePost);
+router.delete('/admin/data/posts/:id', adminAuth, adminController.deletePost);
+
+// Document Tasks
+router.get('/admin/data/document-tasks', adminAuth, adminController.getDocumentTasks);
+router.delete('/admin/data/document-tasks/:id', adminAuth, adminController.deleteDocumentTask);
 
 export default router;

@@ -21,6 +21,8 @@ interface AISettings {
   apiKey: string;
   baseUrl?: string;
   selectedModel?: string;
+  allowedModels?: string[];  // 用户被限制只能使用的模型列表
+  isBetaUser?: boolean;      // 是否为内测用户
 }
 
 interface AIModel {
@@ -81,7 +83,18 @@ export default function Settings() {
     const apiKeyToUse = apiKey || aiSettings.apiKey;
     const baseUrlToUse = baseUrl ?? aiSettings.baseUrl;
     
-    if (!providerToUse || !apiKeyToUse || apiKeyToUse.includes('***')) {
+    // 判断是否使用分配的密钥（掩码密钥）
+    const isMaskedKey = apiKeyToUse?.includes('***');
+    // 用户使用自己的密钥时不受限制
+    const isUsingOwnKey = !isMaskedKey && apiKeyToUse && apiKeyToUse.length > 10;
+    
+    if (!providerToUse || !apiKeyToUse) {
+      setModels([]);
+      return;
+    }
+    
+    // 如果是掩码密钥且不是内测用户，不能获取模型
+    if (isMaskedKey && !aiSettings.isBetaUser) {
       setModels([]);
       return;
     }
@@ -90,8 +103,11 @@ export default function Settings() {
     try {
       const res = await settingsApi.fetchModels({
         provider: providerToUse,
-        apiKey: apiKeyToUse,
+        apiKey: isMaskedKey ? undefined : apiKeyToUse,
         baseUrl: baseUrlToUse,
+        useBetaKey: isMaskedKey,
+        // 告诉后端用户是否使用自己的密钥（不受限制）
+        useOwnKey: isUsingOwnKey,
       });
       if (res.data.data?.models) {
         setModels(res.data.data.models);
@@ -362,7 +378,7 @@ export default function Settings() {
                 <button
                   type="button"
                   onClick={() => fetchModels()}
-                  disabled={isLoadingModels || !aiSettings.provider || !aiSettings.apiKey || aiSettings.apiKey.includes('***')}
+                  disabled={isLoadingModels || !aiSettings.provider || !aiSettings.apiKey || (aiSettings.apiKey.includes('***') && !aiSettings.isBetaUser)}
                   className="btn-secondary px-3 whitespace-nowrap"
                   title="获取可用模型列表"
                 >
@@ -373,7 +389,12 @@ export default function Settings() {
                   )}
                 </button>
               </div>
-              {!aiSettings.apiKey || aiSettings.apiKey.includes('***') ? (
+              {aiSettings.allowedModels && aiSettings.allowedModels.length > 0 && aiSettings.apiKey?.includes('***') && (
+                <p className="text-xs text-amber-600 mt-1">
+                  管理员限制：您只能使用 {aiSettings.allowedModels.length} 个指定模型。如需使用其他模型，请输入您自己的 API 密钥。
+                </p>
+              )}
+              {!aiSettings.apiKey || (aiSettings.apiKey.includes('***') && !aiSettings.isBetaUser) ? (
                 <p className="text-xs text-surface-500 mt-1">
                   请先输入 API 密钥，然后点击按钮获取可用模型
                 </p>

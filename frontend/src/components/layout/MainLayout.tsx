@@ -20,6 +20,7 @@ import {
 } from '@heroicons/react/24/outline';
 import { useAuthStore } from '../../stores/authStore';
 import { useThemeStore } from '../../stores/themeStore';
+import ApiStatusBanner from './ApiStatusBanner';
 import clsx from 'clsx';
 
 const navigation = [
@@ -176,6 +177,9 @@ export default function MainLayout() {
       
       {/* Main content */}
       <div className="lg:pl-72">
+        {/* API Status Banner for beta users */}
+        <ApiStatusBanner />
+        
         {/* Mobile header */}
         <header className="lg:hidden sticky top-0 z-30 flex items-center h-16 px-4 bg-white/80 dark:bg-surface-800/80 backdrop-blur-lg border-b border-surface-200 dark:border-surface-700">
           <button

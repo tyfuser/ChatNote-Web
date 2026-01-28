@@ -3,21 +3,29 @@ import { persist } from 'zustand/middleware';
 import type { User } from '../types';
 import { authApi } from '../services/api';
 
+interface BetaInfo {
+  isBetaUser: boolean;
+  apiAssigned: boolean;
+  message: string;
+}
+
 interface AuthState {
   user: User | null;
   token: string | null;
   isLoading: boolean;
   isInitialized: boolean;
   isAuthenticated: boolean;
+  lastBetaInfo: BetaInfo | null;
   
   // Actions
   login: (email: string, password: string) => Promise<void>;
-  register: (email: string, password: string, name: string) => Promise<void>;
+  register: (email: string, password: string, name: string, inviteCode?: string) => Promise<BetaInfo | null>;
   logout: () => void;
   fetchUser: () => Promise<void>;
   updateProfile: (data: { name?: string; avatar?: string; bio?: string }) => Promise<void>;
   setToken: (token: string) => void;
   initialize: () => Promise<void>;
+  clearBetaInfo: () => void;
 }
 
 export const useAuthStore = create<AuthState>()(
@@ -28,6 +36,7 @@ export const useAuthStore = create<AuthState>()(
       isLoading: false,
       isInitialized: false,
       isAuthenticated: false,
+      lastBetaInfo: null,
       
       login: async (email, password) => {
         set({ isLoading: true });
@@ -42,17 +51,22 @@ export const useAuthStore = create<AuthState>()(
         }
       },
       
-      register: async (email, password, name) => {
+      register: async (email, password, name, inviteCode) => {
         set({ isLoading: true });
         try {
-          const res = await authApi.register({ email, password, name });
-          const { user, token } = res.data.data;
+          const res = await authApi.register({ email, password, name, inviteCode });
+          const { user, token, betaInfo } = res.data.data;
           localStorage.setItem('token', token);
-          set({ user, token, isAuthenticated: true, isLoading: false });
+          set({ user, token, isAuthenticated: true, isLoading: false, lastBetaInfo: betaInfo || null });
+          return betaInfo || null;
         } catch (error) {
           set({ isLoading: false });
           throw error;
         }
+      },
+      
+      clearBetaInfo: () => {
+        set({ lastBetaInfo: null });
       },
       
       logout: () => {
