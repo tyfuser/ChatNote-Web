@@ -6,6 +6,7 @@ import { validate } from '../middlewares/validate.js';
 
 // Controllers
 import * as authController from '../controllers/authController.js';
+import * as wechatAuthController from '../controllers/wechatAuthController.js';
 import * as categoryController from '../controllers/categoryController.js';
 import * as conversationController from '../controllers/conversationController.js';
 import * as cardController from '../controllers/cardController.js';
@@ -67,6 +68,31 @@ router.get(
   passport.authenticate('google', { session: false, failureRedirect: '/auth/error' }),
   authController.oauthCallback
 );
+
+// ============================================================
+// WeChat Mini Program Auth Routes
+// ============================================================
+
+// 微信小程序登录
+router.post(
+  '/auth/wechat',
+  validate(wechatAuthController.wechatLoginValidation),
+  wechatAuthController.wechatLogin
+);
+
+// 绑定微信到已有账号
+router.post(
+  '/auth/bindWechat',
+  authenticate,
+  validate(wechatAuthController.bindWechatValidation),
+  wechatAuthController.bindWechat
+);
+
+// 解绑微信账号
+router.post('/auth/unbindWechat', authenticate, wechatAuthController.unbindWechat);
+
+// 检查微信配置状态
+router.get('/auth/wechat/status', wechatAuthController.getWechatStatus);
 
 // ============================================================
 // Category Routes

@@ -27,6 +27,8 @@ model User {
   // OAuth providers
   githubId      String?   @unique
   googleId      String?   @unique
+  wechatOpenId  String?   @unique  // 微信小程序 openId
+  wechatUnionId String?   @unique  // 微信开放平台 unionId（可选，用于多端互通）
   
   // AI Settings (stored as JSON)
   aiSettings    Json?     // {provider, apiKey, baseUrl, selectedModel}
